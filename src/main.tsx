@@ -22,6 +22,7 @@ import {
   CreditCard,
   SunMoon,
   Radio,
+  Cloud,
 } from 'lucide-react';
 
 import useSyncedDatabase from './useSyncedDatabase';
@@ -64,6 +65,7 @@ const GeneralOverview = lazy(() => import('./GeneralOverview'));
 const Dashboard = lazy(() => import('./Dashboard'));
 const YearOverview = lazy(() => import('./YearOverview'));
 const LivePingView = lazy(() => import('./LivePingView'));
+const AccountAuthModal = lazy(() => import('./AccountAuthModal'));
 
 const months = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
@@ -93,7 +95,17 @@ const seed: Database = {
 };
 
 function App() {
-  const { db, setDb, backup, workspaceSync, syncWorkspaceNow, error: syncError, workspaceId } = useSyncedDatabase(() => {
+  const {
+    db,
+    setDb,
+    backup,
+    cloudUser,
+    refreshCloudAuth,
+    workspaceSync,
+    syncWorkspaceNow,
+    error: syncError,
+    workspaceId,
+  } = useSyncedDatabase(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('forma-budget-v1') || 'null');
       if (saved && !localStorage.getItem('forma-demo-cleared-gbp')) {
@@ -173,6 +185,7 @@ function App() {
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [skylineOpen, setSkylineOpen] = useState(false);
   const [period, setPeriod] = useState('Mese');
 
@@ -541,7 +554,15 @@ function App() {
               }}
             />
           </label>
-          <div className="avatar">G</div>
+          <button
+            className={`avatar ${cloudUser ? 'active' : ''}`}
+            title={cloudUser ? `Account Cloud: ${cloudUser.email}` : 'Accedi / Crea Account Cloud FORMA'}
+            aria-label="Account Cloud FORMA"
+            onClick={() => setAccountOpen(true)}
+            style={cloudUser ? { border: '1.5px solid #ddff3e', color: '#ddff3e', background: '#1d2410' } : undefined}
+          >
+            {cloudUser ? cloudUser.email[0].toUpperCase() : <Cloud size={17} />}
+          </button>
         </div>
       </aside>
 
@@ -722,25 +743,29 @@ function App() {
               </span>
               <button
                 className={`backup-status ${workspaceSync.state === 'synced' ? 'saved' : workspaceSync.state === 'offline' || workspaceSync.state === 'error' ? 'error' : ''}`}
-                title={workspaceSync.message || 'Sincronizzazione bidirezionale Mac ↔ Android'}
+                title={workspaceSync.message || 'Account Cloud & Sincronizzazione Mac ↔ Android'}
                 onClick={async () => {
-                  if (workspaceSync.state === 'unconfigured') {
-                    setView('Live Ping');
+                  if (!cloudUser) {
+                    setAccountOpen(true);
                     return;
                   }
                   const res = await syncWorkspaceNow({ force: true });
                   setNotice(res.message);
                 }}
               >
-                {workspaceSync.state === 'synced'
-                  ? `Sync ✓ rev ${workspaceSync.revision}`
+                {cloudUser
+                  ? workspaceSync.state === 'synced'
+                    ? `Cloud ✓ rev ${workspaceSync.revision}`
+                    : workspaceSync.state === 'syncing'
+                    ? 'Cloud sync…'
+                    : workspaceSync.state === 'error'
+                    ? 'Cloud errore · apri'
+                    : `Cloud (${cloudUser.email.split('@')[0]})`
+                  : workspaceSync.state === 'synced'
+                  ? `Sync Mac ✓ rev ${workspaceSync.revision}`
                   : workspaceSync.state === 'syncing'
                   ? 'Sync in corso…'
-                  : workspaceSync.state === 'unconfigured'
-                  ? 'Configura sync Mac'
-                  : workspaceSync.state === 'offline'
-                  ? 'Sync offline · riprova'
-                  : 'Sync Mac ↔ Android'}
+                  : 'Accedi Cloud'}
               </button>
               <button
                 className={`backup-status ${backup.state}`}
@@ -1121,6 +1146,8 @@ function App() {
               setDb(s => ({ ...s, pingSettings }));
             }}
             workspaceSync={workspaceSync}
+            cloudUser={cloudUser}
+            onOpenAccount={() => setAccountOpen(true)}
             onSyncWorkspace={async () => {
               const res = await syncWorkspaceNow({ force: true });
               setNotice(res.message);
@@ -1270,6 +1297,18 @@ function App() {
             setDb(data);
             setNotice('Backup ripristinato');
           }}
+        />
+      )}
+
+      {accountOpen && (
+        <AccountAuthModal
+          db={db}
+          cloudUser={cloudUser}
+          workspaceSync={workspaceSync}
+          onClose={() => setAccountOpen(false)}
+          onRefreshCloud={refreshCloudAuth}
+          onSyncNow={() => syncWorkspaceNow({ force: true })}
+          onNotice={setNotice}
         />
       )}
 

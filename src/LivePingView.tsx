@@ -41,6 +41,7 @@ import {
   type MacIngestConfig,
 } from './nativePingBridge';
 import type { WorkspaceSyncStatus } from './useSyncedDatabase';
+import type { CloudUser } from './firebaseCloud';
 import type {
   BankPing,
   CategorizationRule,
@@ -126,6 +127,8 @@ type Props = {
   onSetCategoryBudget: (tagId: string, amount: number) => void;
   onUpdatePingSettings: (settings: PingSettings) => void;
   workspaceSync: WorkspaceSyncStatus;
+  cloudUser: CloudUser | null;
+  onOpenAccount: () => void;
   onSyncWorkspace: () => Promise<{ ok: boolean; revision?: number; message: string }>;
   onSyncNow: () => Promise<number>;
   onNotice: (text: string) => void;
@@ -148,6 +151,8 @@ export default function LivePingView({
   onSetCategoryBudget,
   onUpdatePingSettings,
   workspaceSync,
+  cloudUser,
+  onOpenAccount,
   onSyncWorkspace,
   onSyncNow,
   onNotice,
@@ -1211,7 +1216,33 @@ export default function LivePingView({
               </button>
             </div>
 
-            <h3 className="lp-subhead">Sync completo Mac ↔ Android (LAN / Tailscale)</h3>
+            <h3 className="lp-subhead">Account Cloud FORMA (Consigliato · Email + Password)</h3>
+            <div className="lp-endpoint-box" style={{ marginBottom: 14, borderColor: cloudUser ? '#ddff3e44' : '#ffffff18' }}>
+              <div className="between">
+                <small>{cloudUser ? `Connesso come ${cloudUser.email}` : 'Sync ovunque in 4G/Wi-Fi, anche a Mac spento'}</small>
+                <span className={`lp-status-pill ${cloudUser ? 'st-auto_categorized' : 'st-pending_review'}`}>
+                  {cloudUser ? `Cloud ✓ rev ${workspaceSync.revision}` : 'Non connesso'}
+                </span>
+              </div>
+              <div className="lp-sim-actions" style={{ marginTop: 8 }}>
+                <button className="primary lp-btn-sm" onClick={onOpenAccount}>
+                  <ShieldCheck size={13} />
+                  <span>{cloudUser ? 'Gestisci Account Cloud' : 'Accedi / Crea Account Email'}</span>
+                </button>
+                {cloudUser && (
+                  <button
+                    className="secondary lp-btn-sm"
+                    disabled={workspaceSync.state === 'syncing'}
+                    onClick={() => void onSyncWorkspace()}
+                  >
+                    <RefreshCw size={13} className={workspaceSync.state === 'syncing' ? 'lp-spin' : ''} />
+                    <span>Sincronizza ora</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <h3 className="lp-subhead">Alternativa locale: Sync Mac ↔ Android (LAN / Tailscale)</h3>
             <p className="lp-help-text">
               Sincronizza in modo bidirezionale <b>transazioni, debiti, risparmi, buste, categorie, regole e bank ping</b> con merge automatico (senza sovrascrivere le modifiche fatte sull&apos;altro dispositivo).
             </p>

@@ -11,6 +11,9 @@ try{
  for(const name of ['src','public','index.html','package.json','vite.config.ts']){
   await cp(join(root,name),join(stage,name),{recursive:true});
  }
+ for(const envName of ['.env','.env.local','.env.production']){
+  await cp(join(root,envName),join(stage,envName)).catch(()=>{});
+ }
  await symlink(join(root,'node_modules'),join(stage,'node_modules'),'dir');
  const entry=join(stage,'src/main.tsx');
  let source=await readFile(entry,'utf8');
