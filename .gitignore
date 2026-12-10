@@ -18,6 +18,7 @@ mobile/android/android/local.properties
 # Personal finance data and local history
 /backups/
 /imports/
+/verification/
 /.playwright-mcp/
 /*.png
 /*.jpg
