@@ -22,6 +22,9 @@ try{
   .replace(mobile[0],'').replace(workspace[0],'')
   .replace(/const AiWorkspace\s*=\s*lazy\(\(\)\s*=>\s*import\('\.\/AiWorkspace'\)\);/,'');
  await writeFile(entry,source);
+ const htmlFile=join(stage,'index.html');
+ const html=await readFile(htmlFile,'utf8');
+ await writeFile(htmlFile,html.replace(/<script[^>]*mcp\.figma\.com[^>]*><\/script>/i,''));
  execFileSync(join(root,'node_modules/.bin/vite'),['build','--outDir',resolve(stage,'../www'),'--emptyOutDir'],{cwd:stage,stdio:'inherit'});
 }finally{
  await rm(stage,{recursive:true,force:true});

@@ -15,7 +15,7 @@ type NativeBankPingPlugin = {
   addListener: (
     eventName: 'bankPingReceived',
     listener: (ping: RawPingInput) => void
-  ) => Promise<CapacitorPluginListenerHandle>;
+  ) => CapacitorPluginListenerHandle | Promise<CapacitorPluginListenerHandle>;
 };
 
 type CapacitorGlobal = {

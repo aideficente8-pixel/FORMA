@@ -275,32 +275,40 @@ function App() {
     let listenerRemove: (() => void) | undefined;
 
     if (plugin) {
-      const currentSettings = dbRef.current.pingSettings || {};
-      plugin
-        .setConfig({
-          ...currentSettings,
-          allowedPackages: currentSettings.allowedPackages?.length
-            ? currentSettings.allowedPackages
-            : DEFAULT_ALLOWED_PACKAGES,
-          enabled: currentSettings.enabled !== false,
-        })
-        .catch(() => {});
-      void syncPendingPings();
-      plugin
-        .addListener('bankPingReceived', raw => {
+      try {
+        const currentSettings = dbRef.current.pingSettings || {};
+        Promise.resolve(
+          plugin.setConfig({
+            ...currentSettings,
+            allowedPackages: currentSettings.allowedPackages?.length
+              ? currentSettings.allowedPackages
+              : DEFAULT_ALLOWED_PACKAGES,
+            enabled: currentSettings.enabled !== false,
+          })
+        ).catch(() => {});
+        void syncPendingPings();
+        const maybeHandle = plugin.addListener('bankPingReceived', raw => {
           if (!alive) return;
           const out = ingestRawPing({ ...raw, source: 'android_native' });
-          if (raw.id) void plugin.clearPendingPings({ ids: [raw.id] }).catch(() => {});
+          if (raw.id) {
+            try {
+              Promise.resolve(plugin.clearPendingPings({ ids: [raw.id] })).catch(() => {});
+            } catch {}
+          }
           if (out.ping.status === 'auto_categorized' || out.ping.status === 'pending_review') {
             setNotice(`Bank Ping: ${out.ping.merchant || out.ping.title} (${money(out.ping.parsedAmount || 0)})`);
           }
-        })
-        .then(handle => {
-          listenerRemove = () => {
-            void handle?.remove?.();
-          };
-        })
-        .catch(() => {});
+        });
+        Promise.resolve(maybeHandle)
+          .then(handle => {
+            listenerRemove = () => {
+              try {
+                void handle?.remove?.();
+              } catch {}
+            };
+          })
+          .catch(() => {});
+      } catch {}
     } else if (!isAndroidNative()) {
       void syncPendingPings();
       const interval = window.setInterval(() => {
@@ -1486,18 +1494,84 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <Suspense
-    fallback={
-      <div className="app">
-        <main>
-          <div className="card" style={{ margin: 'auto', maxWidth: 420 }}>
-            Caricamento Forma…
+class FormaErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            minHeight: '100dvh',
+            background: '#0d0e13',
+            color: '#f5f5f5',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            fontFamily: 'system-ui, sans-serif',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 420,
+              width: '100%',
+              background: '#1e1e1e',
+              border: '1px solid #ffffff1a',
+              borderRadius: 18,
+              padding: 20,
+            }}
+          >
+            <h2 style={{ margin: '0 0 8px', fontSize: 18, color: '#ddff3e' }}>
+              Si è verificato un errore in FORMA
+            </h2>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: '#cbd5e1', wordBreak: 'break-word' }}>
+              {this.state.error.message || String(this.state.error)}
+            </p>
+            <button
+              style={{
+                background: '#ddff3e',
+                color: '#141c08',
+                border: 0,
+                borderRadius: 999,
+                padding: '9px 16px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+              onClick={() => window.location.reload()}
+            >
+              Ricarica app
+            </button>
           </div>
-        </main>
-      </div>
+        </div>
+      );
     }
-  >
-    <App />
-  </Suspense>
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById('root')!).render(
+  <FormaErrorBoundary>
+    <Suspense
+      fallback={
+        <div className="app">
+          <main>
+            <div className="card" style={{ margin: 'auto', maxWidth: 420 }}>
+              Caricamento Forma…
+            </div>
+          </main>
+        </div>
+      }
+    >
+      <App />
+    </Suspense>
+  </FormaErrorBoundary>
 );

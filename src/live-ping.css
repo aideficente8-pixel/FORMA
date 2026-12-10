@@ -988,4 +988,50 @@
   .lp-span-2 {
     grid-column: span 1;
   }
+  .lp-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .lp-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .lp-tabs button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+/* Mobile polish across FORMA header, dock, and status toolbar */
+@media (max-width: 720px) {
+  .fin-topnav,
+  .app .month-filter-ribbon {
+    scrollbar-width: none;
+  }
+  .fin-topnav::-webkit-scrollbar,
+  .app .month-filter-ribbon::-webkit-scrollbar {
+    display: none;
+  }
+  .app > aside {
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  .app > aside::-webkit-scrollbar {
+    display: none;
+  }
+  .app .status-toolbar {
+    background: rgba(16, 17, 21, 0.72);
+    backdrop-filter: blur(8px);
+    border: 1px solid #ffffff14;
+    border-radius: 999px;
+    padding: 4px 10px;
+    flex-wrap: wrap;
+  }
+  .app .saved,
+  .app .backup-status,
+  .app .demo {
+    color: #d7dce4;
+  }
 }
