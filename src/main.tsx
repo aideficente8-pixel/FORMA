@@ -93,7 +93,7 @@ const seed: Database = {
 };
 
 function App() {
-  const { db, setDb, backup, error: syncError, workspaceId } = useSyncedDatabase(() => {
+  const { db, setDb, backup, workspaceSync, syncWorkspaceNow, error: syncError, workspaceId } = useSyncedDatabase(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('forma-budget-v1') || 'null');
       if (saved && !localStorage.getItem('forma-demo-cleared-gbp')) {
@@ -713,6 +713,28 @@ function App() {
                 {syncError || 'Salvato sul dispositivo'}
               </span>
               <button
+                className={`backup-status ${workspaceSync.state === 'synced' ? 'saved' : workspaceSync.state === 'offline' || workspaceSync.state === 'error' ? 'error' : ''}`}
+                title={workspaceSync.message || 'Sincronizzazione bidirezionale Mac ↔ Android'}
+                onClick={async () => {
+                  if (workspaceSync.state === 'unconfigured') {
+                    setView('Live Ping');
+                    return;
+                  }
+                  const res = await syncWorkspaceNow({ force: true });
+                  setNotice(res.message);
+                }}
+              >
+                {workspaceSync.state === 'synced'
+                  ? `Sync ✓ rev ${workspaceSync.revision}`
+                  : workspaceSync.state === 'syncing'
+                  ? 'Sync in corso…'
+                  : workspaceSync.state === 'unconfigured'
+                  ? 'Configura sync Mac'
+                  : workspaceSync.state === 'offline'
+                  ? 'Sync offline · riprova'
+                  : 'Sync Mac ↔ Android'}
+              </button>
+              <button
                 className={`backup-status ${backup.state}`}
                 onClick={() => setBackupsOpen(true)}
               >
@@ -1089,6 +1111,12 @@ function App() {
             }}
             onUpdatePingSettings={(pingSettings: PingSettings) => {
               setDb(s => ({ ...s, pingSettings }));
+            }}
+            workspaceSync={workspaceSync}
+            onSyncWorkspace={async () => {
+              const res = await syncWorkspaceNow({ force: true });
+              setNotice(res.message);
+              return res;
             }}
             onSyncNow={syncPendingPings}
             onNotice={setNotice}

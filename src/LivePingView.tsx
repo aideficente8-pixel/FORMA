@@ -40,6 +40,7 @@ import {
   testMacConnection,
   type MacIngestConfig,
 } from './nativePingBridge';
+import type { WorkspaceSyncStatus } from './useSyncedDatabase';
 import type {
   BankPing,
   CategorizationRule,
@@ -124,6 +125,8 @@ type Props = {
   onDeleteRule: (ruleId: string) => void;
   onSetCategoryBudget: (tagId: string, amount: number) => void;
   onUpdatePingSettings: (settings: PingSettings) => void;
+  workspaceSync: WorkspaceSyncStatus;
+  onSyncWorkspace: () => Promise<{ ok: boolean; revision?: number; message: string }>;
   onSyncNow: () => Promise<number>;
   onNotice: (text: string) => void;
 };
@@ -144,6 +147,8 @@ export default function LivePingView({
   onDeleteRule,
   onSetCategoryBudget,
   onUpdatePingSettings,
+  workspaceSync,
+  onSyncWorkspace,
   onSyncNow,
   onNotice,
 }: Props) {
@@ -1206,14 +1211,59 @@ export default function LivePingView({
               </button>
             </div>
 
-            <h3 className="lp-subhead">Sync automatico Android → Mac (LAN / Tailscale)</h3>
+            <h3 className="lp-subhead">Sync completo Mac ↔ Android (LAN / Tailscale)</h3>
+            <p className="lp-help-text">
+              Sincronizza in modo bidirezionale <b>transazioni, debiti, risparmi, buste, categorie, regole e bank ping</b> con merge automatico (senza sovrascrivere le modifiche fatte sull&apos;altro dispositivo).
+            </p>
+            <div className="lp-endpoint-box" style={{ marginBottom: 12 }}>
+              <div className="between">
+                <small>Stato Sync Bidirezionale</small>
+                <span
+                  className={`lp-status-pill ${
+                    workspaceSync.state === 'synced'
+                      ? 'st-auto_categorized'
+                      : workspaceSync.state === 'offline' || workspaceSync.state === 'error'
+                      ? 'st-pending_review'
+                      : 'st-duplicate'
+                  }`}
+                >
+                  {workspaceSync.state === 'synced'
+                    ? `Sincronizzato · rev ${workspaceSync.revision}`
+                    : workspaceSync.state === 'syncing'
+                    ? 'Sincronizzazione…'
+                    : workspaceSync.state === 'offline'
+                    ? 'Offline'
+                    : workspaceSync.state === 'unconfigured'
+                    ? 'Inserisci URL + Token'
+                    : 'Pronto'}
+                </span>
+              </div>
+              <div className="lp-tester-result" style={{ marginTop: 6 }}>
+                <span>Transazioni: <b>{db.transactions.length}</b></span>
+                <span>Debiti: <b>{db.debts.length}</b></span>
+                <span>Risparmi: <b>{(db.savingsEntries || []).length}</b></span>
+                <span>Regole: <b>{(db.categorizationRules || []).length}</b></span>
+                {workspaceSync.at && (
+                  <span>
+                    Ultimo sync:{' '}
+                    <b>
+                      {new Date(workspaceSync.at).toLocaleTimeString('it-IT', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </b>
+                  </span>
+                )}
+              </div>
+            </div>
             <div className="lp-form-grid">
               <label className="lp-span-2">
                 <span>URL Server FORMA sul Mac</span>
                 <input
                   value={settings.macServerUrl || ''}
                   onChange={e => saveAndroidSyncSettings({ macServerUrl: e.target.value })}
-                  placeholder="http://100.x.y.z:5199"
+                  placeholder="http://192.168.1.148:5199 oppure http://100.x.y.z:5199"
                 />
               </label>
               <label className="lp-span-2">
@@ -1229,12 +1279,28 @@ export default function LivePingView({
             <label className="lp-checkbox-line" style={{ marginTop: 10 }}>
               <input
                 type="checkbox"
+                checked={settings.autoSyncWorkspace !== false}
+                onChange={e => saveAndroidSyncSettings({ autoSyncWorkspace: e.target.checked })}
+              />
+              <span>Sync automatico bidirezionale del workspace (Mac ↔ Android)</span>
+            </label>
+            <label className="lp-checkbox-line" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
                 checked={Boolean(settings.autoSyncToMac)}
                 onChange={e => saveAndroidSyncSettings({ autoSyncToMac: e.target.checked })}
               />
-              <span>Inoltra automaticamente al Mac ogni notifica bancaria catturata</span>
+              <span>Inoltra al Mac in background ogni notifica bancaria catturata</span>
             </label>
             <div className="lp-sim-actions" style={{ marginTop: 10 }}>
+              <button
+                className="primary lp-btn-sm"
+                disabled={workspaceSync.state === 'syncing'}
+                onClick={() => void onSyncWorkspace()}
+              >
+                <RefreshCw size={13} className={workspaceSync.state === 'syncing' ? 'lp-spin' : ''} />
+                <span>Sincronizza ora Mac ↔ Android</span>
+              </button>
               <button
                 className="secondary lp-btn-sm"
                 onClick={async () => {
@@ -1270,15 +1336,18 @@ export default function LivePingView({
             {macConfig ? (
               <>
                 <div className="lp-endpoint-box">
-                  <small>Endpoint HTTP POST (rete privata / Tailscale)</small>
+                  <small>Endpoint HTTP POST (Bank Ping + Sync Bidirezionale Workspace)</small>
                   {macConfig.urls.map(url => (
                     <div key={url} className="lp-copy-row">
-                      <code>{url}/api/ingest/ping</code>
-                      <button className="lp-icon-btn" onClick={() => copyText(`${url}/api/ingest/ping`, 'URL')}>
+                      <code>{url}</code>
+                      <button className="lp-icon-btn" onClick={() => copyText(url, 'URL Server Mac')}>
                         <Copy size={13} />
                       </button>
                     </div>
                   ))}
+                  <small style={{ marginTop: 6 }}>
+                    Stesso URL + Bearer Token per <code>/api/ingest/ping</code> e <code>/api/sync/workspace</code>.
+                  </small>
                 </div>
 
                 <div className="lp-endpoint-box">
