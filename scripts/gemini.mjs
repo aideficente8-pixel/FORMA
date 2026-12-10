@@ -2,6 +2,7 @@ import {formaTool,agentInstructions,decodeFormaCalls} from './forma-tools.mjs';
 import {readFile,mkdir,writeFile,chmod} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
+import {isLocalRequest} from './local-request.mjs';
 const directory=join(homedir(),'.config','forma');
 const file=join(directory,'gemini.json');
 async function configuration(){try{const v=JSON.parse(await readFile(file,'utf8'));if(typeof v.apiKey==='string'&&typeof v.model==='string')return v}catch{}return null}
@@ -13,7 +14,7 @@ let requests=0;
 export async function handleGemini(req,res,pathname){
  if(!pathname.startsWith('/api/gemini/'))return false;
  const host=req.headers.host;
- if(!['localhost:5199','127.0.0.1:5199'].includes(host)){json(res,403,{error:'Host non consentito'});return true}
+ if(!isLocalRequest(req)||!['localhost:5199','127.0.0.1:5199'].includes(host)){json(res,403,{error:'Host non consentito'});return true}
  try{
   if(req.method==='GET'&&pathname==='/api/gemini/status'){const config=await configuration();json(res,200,{configured:!!config,model:config?.model});return true}
   if(req.method!=='POST'){json(res,405,{error:'Metodo non consentito'});return true}

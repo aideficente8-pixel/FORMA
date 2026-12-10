@@ -2,6 +2,7 @@ import {mkdir,readFile,writeFile,readdir,rename,unlink,stat} from 'node:fs/promi
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {isLocalRequest} from './local-request.mjs';
 const root=join(homedir(),'Library','Application Support','Forma','Backups');
 const queues=new Map();
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data))};
@@ -9,7 +10,7 @@ function valid(data){return data?.version===1&&Array.isArray(data.transactions)&
 export async function handleBackups(req,res,path){
  if(!path.startsWith('/api/backups'))return false;
  const host=req.headers.host,origin=req.headers.origin;
- if(!['localhost:5199','127.0.0.1:5199'].includes(host)||origin&&origin!==`http://${host}`){json(res,403,{error:'Origine non autorizzata'});return true}
+ if(!isLocalRequest(req)||!['localhost:5199','127.0.0.1:5199'].includes(host)||origin&&origin!==`http://${host}`){json(res,403,{error:'Origine non autorizzata'});return true}
  try{
   await mkdir(root,{recursive:true,mode:0o700});
   if(req.method==='POST'&&path==='/api/backups'){

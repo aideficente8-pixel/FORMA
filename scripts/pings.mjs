@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, rename, chmod } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { isLocalRequest } from './local-request.mjs';
 
 const configDir = join(homedir(), '.config', 'forma');
 const ingestConfigFile = join(configDir, 'ingest.json');
@@ -325,7 +326,7 @@ export async function handlePings(req, res, pathname) {
     const host = req.headers.host;
     const origin = req.headers.origin;
     const local = isLocalHost(host);
-    const sameOriginLocal = local && (!origin || origin === `http://${host}`);
+    const sameOriginLocal = isLocalRequest(req) && local && (!origin || origin === `http://${host}`);
     const hasBearer = validBearer(req, cfg.token);
 
     // 1) Localhost config discovery (for FORMA UI on Mac)
