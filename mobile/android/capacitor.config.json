@@ -1,0 +1,7 @@
+{
+ "appId":"app.forma.personalfinance",
+ "appName":"Forma",
+ "webDir":"www",
+ "android":{"backgroundColor":"#0d0e13"},
+ "server":{"androidScheme":"https"}
+}

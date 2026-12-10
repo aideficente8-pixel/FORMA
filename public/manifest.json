@@ -1,0 +1,18 @@
+{
+  "name": "Forma — Personal Finance",
+  "short_name": "Forma",
+  "description": "Budget in GBP, Bank Ping live e controllo delle spese in stile bento dark-mode.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#030303",
+  "theme_color": "#0d0e13",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

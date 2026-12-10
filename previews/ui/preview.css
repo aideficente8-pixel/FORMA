@@ -1,0 +1,28 @@
+@import "tailwindcss" source(none);
+@source "./";
+:root{color-scheme:dark}body{margin:0;background:#090b0e}
+.preview{--accent:#dfff3e;--ink:#f3f5f7;--muted:#aab0bb;color:var(--ink);font:12px "Avenir Next",system-ui,sans-serif;background:#090b0e;min-height:100dvh}
+.preview[data-style=B]{--accent:#a6acff;font-family:ui-monospace,monospace}
+.preview[data-style=C]{--accent:#d1acff;background:radial-gradient(at 85% 0,#261536,transparent 70%),#090b0e}
+.topbar{display:flex;align-items:center;gap:8px;min-height:42px;padding:5px 10px;border-bottom:1px solid #23262b;white-space:nowrap;overflow-x:auto}
+.brand{display:flex;gap:4px;align-items:center;font-size:19px;letter-spacing:-.06em;color:var(--accent)}
+.commands,.months{display:flex;gap:2px;padding:2px;border:1px solid #23262b;border-radius:6px;background:#121418}
+.topbar button{cursor:pointer;padding:4px 6px;border-radius:4px;font-size:10px}.topbar button[aria-pressed=true],.new{background:var(--accent);color:#141712}
+.months{margin:auto}.sync{display:flex;align-items:center;gap:3px;color:#a9c5ac;font-size:9px}.topbar select{background:#121418;border:1px solid #23262b;padding:4px;font-size:10px}.new{display:flex;align-items:center;gap:3px;font-weight:700}
+.bento-grid{padding:12px;align-items:start}.column{display:flex;flex-direction:column;gap:12px;min-width:0}
+.widget{background:#121418;border:1px solid #23262b;border-radius:10px;min-width:0}
+.widget h2{font-size:12px;font-weight:600;margin:0 0 9px}.split{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.kpi-number{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}.kpi-number>strong{font-size:clamp(23px,2.6vw,36px);font-weight:600;letter-spacing:-.045em}.income .kpi-number{color:#69edb0}.expenses .kpi-number{color:#ff7c9b}.net{background:linear-gradient(120deg,#deff47,#81e5ab);color:#141a0f}
+.badge{font-size:9px;padding:2px 6px;border:1px solid #77777760;border-radius:5px;white-space:nowrap}.kpi small{font-size:10px}.feed-scroll{overflow:auto;max-height:252px}
+table{width:100%;border-collapse:collapse;font-size:11px}th{color:var(--muted);font-size:9px;font-weight:500;text-align:left}td,th{height:30px;padding:3px 4px;border-bottom:1px solid #23262b}td:last-child,th:last-child{text-align:right;white-space:nowrap}td:first-child{white-space:nowrap;color:var(--muted)}tr:last-child td{border-bottom:0}.category{border:1px solid;padding:1px 4px;border-radius:12px;white-space:nowrap;font-size:9px}
+.positive{color:#69edb0}.negative{color:#ff9caf}.track{height:4px;background:#292d34;border-radius:5px;overflow:hidden;margin-top:7px}.track i{display:block;height:100%;background:var(--accent)}
+.savings strong,.bank strong{font-size:21px}.savings strong small{font-size:12px;color:var(--muted)}.details{margin-top:9px;font-size:10px;color:var(--muted)}.target-note{display:flex;justify-content:space-between;margin-top:12px;padding-top:8px;border-top:1px solid #23262b;color:var(--muted)}
+.due-row{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid #23262b}.due-row strong{margin-left:auto}.due-row small{color:var(--muted)}
+.gauge-body{display:flex;align-items:center;gap:12px}.gauge-body svg{width:45%;max-width:150px}.gauge path{fill:none;stroke-width:9;stroke-linecap:round}.gauge text{text-anchor:middle;fill:var(--ink);font:25px system-ui}.gauge-body>div{display:grid;gap:7px}.gauge-body strong{font-size:18px}.gauge-body small{color:var(--muted)}
+.breakdown-row{margin-top:8px}.breakdown-row b{font-size:11px}.bank{background:radial-gradient(at 90% 0,#193a3c,#121418 75%)}.bank small{display:block;margin-top:8px;color:var(--muted)}
+.preview footer{padding:0 12px 10px;font-size:9px;color:var(--muted)}.notice{padding:5px 12px;color:var(--accent)}
+[data-style=B] .widget{border-radius:2px}[data-style=B] .net{background:#192445;color:#edf1ff}
+[data-style=C] .widget{border-color:#69547966;background-color:#231a2cc9;backdrop-filter:blur(15px);box-shadow:inset 0 1px #ffffff13,0 0 15px #ab68ff0a}
+[data-style=C] .net{background:linear-gradient(120deg,#65438c,#29324f);color:white}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(min-width:1500px){.bento-grid{max-width:1600px;margin:auto}.widget{font-size:14px}td{height:34px}}

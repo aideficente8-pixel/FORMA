@@ -1,0 +1,26 @@
+import {CheckCheck,ArrowUpDown,ClipboardCheck} from 'lucide-react';
+import {savingsLedger} from './savings';
+import type {Database,MonthCheck} from './types';
+const money=(n:number)=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(n);
+const cents=(n:number)=>Math.round(n*100)/100;
+export function monthReport(db:Database,year:number,month:number){
+ const key=`${year}-${String(month+1).padStart(2,'0')}`;
+ const transactions=db.transactions.filter(t=>t.date.startsWith(key)),savings=savingsLedger(db).filter(e=>e.date.startsWith(key));
+ const total=(type:string)=>cents(transactions.filter(t=>t.type===type).reduce((n,t)=>n+t.amount,0));
+ const income=total('Income'),expenses=total('Expense'),debtPaid=cents(transactions.filter(t=>t.type==='Expense'&&t.debtId).reduce((n,t)=>n+t.amount,0));
+ const deposits=cents(savings.filter(e=>e.type==='Deposit').reduce((n,e)=>n+e.amount,0)),withdrawals=cents(savings.filter(e=>e.type==='Withdrawal').reduce((n,e)=>n+e.amount,0));
+ const fingerprint=JSON.stringify({transactions:[...transactions].sort((a,b)=>a.id.localeCompare(b.id)),savings:[...savings].sort((a,b)=>a.id.localeCompare(b.id))});
+ return {key,income,expenses,net:cents(income-expenses),debtPaid,deposits,withdrawals,savings:cents(deposits-withdrawals),fingerprint,transactions};
+}
+export default function MonthReview({db,month,year,onCheck}:{db:Database;month:number;year:number;onCheck:(key:string,check?:MonthCheck)=>void}){
+ const report=monthReport(db,year,month),previousDate=new Date(year,month-1,15),previous=monthReport(db,previousDate.getFullYear(),previousDate.getMonth());
+ const label=(y:number,m:number)=>new Date(y,m,15).toLocaleDateString('it-IT',{month:'long',year:'numeric'});
+ const saved=db.monthChecks?.[report.key],valid=saved?.fingerprint===report.fingerprint;
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const finished=report.key<today.slice(0,7);
+ const categories=[...db.tags.map(tag=>({id:tag.id,name:tag.name,color:tag.color})),{id:'__none',name:'Senza categoria',color:'#8692a9'}].map(tag=>{
+ const amount=(r:typeof report)=>cents(r.transactions.filter(t=>t.type==='Expense'&&(tag.id==='__none'?!t.tags.length:t.tags.includes(tag.id))).reduce((n,t)=>n+t.amount,0));return {...tag,now:amount(report),before:amount(previous)};
+ }).filter(t=>t.now||t.before).sort((a,b)=>Math.abs(b.now-b.before)-Math.abs(a.now-a.before));
+ const delta=(n:number)=>`${n>0?'+':n<0?'−':''}${money(Math.abs(n))}`;
+ return <div className="month-review-grid"><section className="card month-comparison"><div className="between"><h3><ArrowUpDown size={19}/> Confronto con il mese scorso</h3></div><p>{label(year,month)} rispetto a {label(previousDate.getFullYear(),previousDate.getMonth())} · {finished?'mesi completi':'dati registrati nel mese selezionato; mese precedente completo'}</p><div className="month-comparison-totals">{[['Entrate',report.income,previous.income],['Uscite',report.expenses,previous.expenses],['Saldo netto',report.net,previous.net]].map(([name,current,prior])=><div key={String(name)}><span>{name}</span><strong>{money(Number(current))}</strong><small>{delta(cents(Number(current)-Number(prior)))} rispetto al mese scorso</small></div>)}</div>{!previous.transactions.length&&<p className="note">Nessun movimento registrato nel mese precedente: il confronto usa £0.</p>}<div className="table-wrap"><table><thead><tr><th>Spese per categoria</th><th>Mese precedente</th><th>Mese selezionato</th><th>Differenza</th></tr></thead><tbody>{categories.map(t=><tr key={t.id}><th><i style={{background:t.color}}/>{t.name}</th><td>{money(t.before)}</td><td>{money(t.now)}</td><td className={t.now>t.before?'review-increase':t.now<t.before?'green':''}>{delta(cents(t.now-t.before))}</td></tr>)}</tbody></table>{!categories.length&&<p className="note">Nessuna spesa registrata nei due mesi.</p>}</div><p className="note">Una spesa con più categorie appare in ciascuna; i totali la contano una sola volta.</p></section><section className="card month-closing"><h3><ClipboardCheck size={20}/> Chiusura del mese</h3><p>{label(year,month)}{!finished?' · riepilogo provvisorio':''}</p><dl>{[['Entrate',report.income],['Uscite',report.expenses],['Saldo netto',report.net],['Accantonamenti',report.deposits],['Prelievi risparmi',report.withdrawals],['Risparmio netto del mese',report.savings],['Debiti pagati · già nelle uscite',report.debtPaid]].map(([name,value])=><div key={String(name)}><dt>{name}</dt><dd>{money(Number(value))}</dd></div>)}</dl><div className={`review-state ${valid?'checked':''}`} role="status">{valid?<><CheckCheck size={18}/> Controllato il {new Date(saved!.checkedAt).toLocaleDateString('it-IT')}</>:saved?'Dati modificati dopo il controllo: ricontrolla il mese.':'Mese da controllare'}</div><p className="note">Il controllo non blocca i movimenti. Se i dati del mese cambiano, viene richiesto un nuovo controllo.</p><button className={valid?'secondary':'primary'} onClick={()=>onCheck(report.key,valid?undefined:{checkedAt:new Date().toISOString(),fingerprint:report.fingerprint})}>{valid?'Riapri controllo':'Segna mese come controllato'}</button></section></div>
+}

@@ -1,0 +1,42 @@
+{
+  "revision": 579,
+  "operationId": "forma-restyling-update-r578",
+  "receipt": {
+    "revision": 579,
+    "at": "2026-11-07T22:40:34.694Z",
+    "operationId": "forma-restyling-update-r578",
+    "actor": "Codex FORMA",
+    "hash": "662f08f41ee1cd5f13c70114bd70fa5c9aa63dcdf252e839776450b0aa0c5f34",
+    "receipt": {
+      "requestHash": "dc44a0770817e35353c9afbe9eb76eb9976eefc54b29cf606f5ee5fc08101495",
+      "result": {
+        "projectId": "3fc57bb7-ac06-4675-acea-58f699f2c893",
+        "completed": [
+          "12",
+          "14"
+        ],
+        "pending": "13 — APK nuovo look",
+        "checks": "build + browser + hash preservazione logica",
+        "otherProjectsUnchanged": true
+      }
+    }
+  },
+  "tasks": [
+    {
+      "wbs": "12",
+      "title": "Completato · Restyling FORMA lime–ciano",
+      "status": "Completato"
+    },
+    {
+      "wbs": "13",
+      "title": "In corso · App Android FORMA — aggiornare il nuovo look",
+      "status": "In corso"
+    },
+    {
+      "wbs": "14",
+      "title": "Completato · Budgetting per categoria e articoli",
+      "status": "Completato"
+    }
+  ],
+  "otherProjectsUnchanged": true
+}
