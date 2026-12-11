@@ -23,6 +23,10 @@ import {
   SunMoon,
   Radio,
   Cloud,
+  Home,
+  MoreHorizontal,
+  PiggyBank,
+  Zap,
 } from 'lucide-react';
 
 import useSyncedDatabase from './useSyncedDatabase';
@@ -47,6 +51,7 @@ import MonthBar from './MonthBar';
 import LivingSkyline from './LivingSkyline';
 import './style.css';
 import './finflex.css';
+import './forma-liquid-glass.css';
 import type { Database, Transaction, Debt, Tag, FormaAction, CategorizationRule, PingSettings, RuleMatchType } from './types';
 
 // Lazy loaded views
@@ -66,6 +71,7 @@ const Dashboard = lazy(() => import('./Dashboard'));
 const YearOverview = lazy(() => import('./YearOverview'));
 const LivePingView = lazy(() => import('./LivePingView'));
 const AccountAuthModal = lazy(() => import('./AccountAuthModal'));
+const MobileGlassOverview = lazy(() => import('./MobileGlassOverview'));
 
 const months = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
@@ -95,6 +101,20 @@ const seed: Database = {
 };
 
 function App() {
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 860px)');
+    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
+    setIsCompactViewport(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  const mobileGlassPreview = location.hostname === 'localhost' && new URLSearchParams(location.search).has('mobileGlassPreview');
+  const useMobileGlassHome = isCompactViewport || mobileGlassPreview;
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [pingEcho, setPingEcho] = useState<{ title: string; amount: string } | null>(null);
   const {
     db,
     setDb,
@@ -195,6 +215,13 @@ function App() {
       return () => clearTimeout(t);
     }
   }, [notice]);
+
+  useEffect(() => {
+    if (pingEcho) {
+      const t = setTimeout(() => setPingEcho(null), 3200);
+      return () => clearTimeout(t);
+    }
+  }, [pingEcho]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -309,6 +336,10 @@ function App() {
             } catch {}
           }
           if (out.ping.status === 'auto_categorized' || out.ping.status === 'pending_review') {
+            const bank = out.ping.account || out.ping.appLabel;
+            const label = `${out.ping.merchant || out.ping.title}${bank ? ` · ${bank}` : ''}`;
+            const amt = `${out.ping.type === 'Income' ? '+' : '−'}${money(out.ping.parsedAmount || 0)}`;
+            setPingEcho({ title: label, amount: amt });
             setNotice(`Bank Ping: ${out.ping.merchant || out.ping.title} (${money(out.ping.parsedAmount || 0)})`);
           }
         });
@@ -491,13 +522,35 @@ function App() {
       <LivingSkyline
         open={skylineOpen}
         onClose={() => setSkylineOpen(false)}
+        forceRealtime={(useMobileGlassHome || isAndroidNative()) && !skylineOpen}
         summary={{
           periodLabel: period === 'Anno' ? `Saldo ${year}` : `Saldo ${months[month]}`,
           netLabel: money(net),
           positive: net >= 0,
         }}
       />
-      <div className={`app ${skylineOpen ? 'skyline-open' : ''}`}>
+      {pingEcho && (
+        <button
+          type="button"
+          className="forma-ping-echo-toast"
+          onClick={() => {
+            setPingEcho(null);
+            navigateView('Live Ping');
+          }}
+        >
+          <span className="forma-ping-echo-left">
+            <span className="forma-ping-echo-ico">
+              <Zap size={14} />
+            </span>
+            <span className="forma-ping-echo-text">
+              <strong>{pingEcho.title}</strong>
+              <small>Letto da FORMA · tocca per aprire Ping</small>
+            </span>
+          </span>
+          <strong className="forma-ping-echo-amt">{pingEcho.amount}</strong>
+        </button>
+      )}
+      <div className={`app ${skylineOpen ? 'skyline-open' : ''} ${useMobileGlassHome && view === 'Overview' && overviewMode === 'general' ? 'forma-live-mobile-home' : ''}`}>
       <aside>
         <button
           className={`brand ${view === 'AI Gemini' ? 'ai-active' : ''}`}
@@ -782,7 +835,34 @@ function App() {
           </>
         )}
 
-        {view === 'Overview' && overviewMode === 'general' && (
+        {view === 'Overview' && overviewMode === 'general' && useMobileGlassHome && (
+          <MobileGlassOverview
+            db={db}
+            month={month}
+            year={year}
+            period={period}
+            cloudLabel={
+              cloudUser
+                ? workspaceSync.state === 'synced'
+                  ? 'Cloud ✓'
+                  : workspaceSync.state === 'syncing'
+                  ? 'Sync…'
+                  : 'Cloud'
+                : 'Accedi'
+            }
+            onSelectMonth={mIdx => {
+              setMonth(mIdx);
+              setPeriod('Mese');
+            }}
+            onNavigate={navigateView}
+            onEdit={transaction => openTransaction(transaction.type, undefined, undefined, transaction)}
+            onAdd={type => openTransaction(type || 'Expense')}
+            onOpenAccount={() => setAccountOpen(true)}
+            onOpenSkyline={() => setSkylineOpen(true)}
+          />
+        )}
+
+        {view === 'Overview' && overviewMode === 'general' && !useMobileGlassHome && (
           <GeneralOverview
             db={db}
             month={month}
@@ -1526,6 +1606,168 @@ function App() {
               </button>
             </form>
           </section>
+        </div>
+      )}
+
+      {/* Unified Mobile Floating Liquid Glass Bottom Dock */}
+      {!skylineOpen && (
+        <nav className="forma-mobile-dock" aria-label="Navigazione mobile">
+          <button
+            type="button"
+            className={view === 'Overview' ? 'active' : ''}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateView('Overview');
+            }}
+          >
+            <Home size={19} />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            className={inMonthly ? 'active' : ''}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateView('Monthly IN/OUT');
+            }}
+          >
+            <Wallet size={19} />
+            <span>Movimenti</span>
+          </button>
+          <button
+            type="button"
+            className={view === 'Live Ping' ? 'active' : ''}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateView('Live Ping');
+            }}
+          >
+            <Zap size={19} />
+            <span>Ping</span>
+            {pendingPingCount > 0 && <i className="forma-dock-badge">{pendingPingCount}</i>}
+          </button>
+          <button
+            type="button"
+            className={view === 'Carte e conti' ? 'active' : ''}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateView('Carte e conti');
+            }}
+          >
+            <CreditCard size={19} />
+            <span>Carte</span>
+          </button>
+          <button
+            type="button"
+            className={mobileMoreOpen || ['Year Overview', 'Calendario', 'AI Gemini'].includes(view) ? 'active' : ''}
+            onClick={() => setMobileMoreOpen(v => !v)}
+          >
+            <MoreHorizontal size={19} />
+            <span>Altro</span>
+          </button>
+        </nav>
+      )}
+
+      {mobileMoreOpen && (
+        <div className="forma-mobile-more-sheet" onClick={() => setMobileMoreOpen(false)}>
+          <div className="forma-more-panel" onClick={e => e.stopPropagation()}>
+            <div className="forma-more-head">
+              <strong>FORMA · Tutte le sezioni</strong>
+              <button type="button" className="icon-delete" onClick={() => setMobileMoreOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="forma-more-grid">
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('Year Overview');
+                }}
+              >
+                <ChartNoAxesCombined size={16} />
+                <span>Analisi Anno</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('Risparmi');
+                }}
+              >
+                <PiggyBank size={16} />
+                <span>Risparmi</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('DEBS Manager');
+                }}
+              >
+                <Scale size={16} />
+                <span>DEBs Manager</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('Calendario');
+                }}
+              >
+                <CalendarDays size={16} />
+                <span>Calendario</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('AI Gemini');
+                }}
+              >
+                <Flower size={16} />
+                <span>AI Gemini</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setSkylineOpen(true);
+                }}
+              >
+                <SunMoon size={16} />
+                <span>Skyline 24h</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setAccountOpen(true);
+                }}
+              >
+                <Cloud size={16} />
+                <span>Account Cloud</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setBackupsOpen(true);
+                }}
+              >
+                <ShieldCheck size={16} />
+                <span>Backup</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
       </div>

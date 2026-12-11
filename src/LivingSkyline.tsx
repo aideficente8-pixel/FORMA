@@ -29,6 +29,7 @@ interface StoredPrefs {
 interface LivingSkylineProps {
   open: boolean;
   onClose: () => void;
+  forceRealtime?: boolean;
   summary?: {
     periodLabel: string;
     netLabel: string;
@@ -473,7 +474,7 @@ const FS_SRC = `
   }
 `;
 
-export default function LivingSkyline({ open, onClose, summary }: LivingSkylineProps) {
+export default function LivingSkyline({ open, onClose, summary, forceRealtime = false }: LivingSkylineProps) {
   const initial = useRef<StoredPrefs>(loadPrefs()).current;
 
   const [timeMode, setTimeMode] = useState<TimeMode>(initial.timeMode);
@@ -517,7 +518,7 @@ export default function LivingSkyline({ open, onClose, summary }: LivingSkylineP
 
   // Sync React controls to live animation ref + persist
   useEffect(() => {
-    engineRef.current.timeMode = timeMode;
+    engineRef.current.timeMode = forceRealtime ? 'realtime' : timeMode;
     engineRef.current.weather = weather;
     engineRef.current.parallax = parallax;
     engineRef.current.soundOn = soundOn;
@@ -535,7 +536,7 @@ export default function LivingSkyline({ open, onClose, summary }: LivingSkylineP
         })
       );
     } catch {}
-  }, [timeMode, weather, parallax, soundOn, open, showSummary]);
+  }, [timeMode, weather, parallax, soundOn, open, showSummary, forceRealtime]);
 
   // Reset hidden HUD whenever Skyline screen opens
   useEffect(() => {
