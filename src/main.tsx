@@ -51,7 +51,15 @@ import MonthBar from './MonthBar';
 import LivingSkyline from './LivingSkyline';
 import './style.css';
 import './finflex.css';
-import './forma-liquid-glass.css';
+
+if (
+  typeof window !== 'undefined' &&
+  (isAndroidNative() ||
+    (window.location.hostname === 'localhost' &&
+      new URLSearchParams(window.location.search).has('mobileGlassPreview')))
+) {
+  void import('./androidLiquidGlass');
+}
 import type { Database, Transaction, Debt, Tag, FormaAction, CategorizationRule, PingSettings, RuleMatchType } from './types';
 
 // Lazy loaded views
@@ -101,18 +109,12 @@ const seed: Database = {
 };
 
 function App() {
-  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 860px)');
-    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
-    setIsCompactViewport(mq.matches);
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
-  }, []);
   const mobileGlassPreview = location.hostname === 'localhost' && new URLSearchParams(location.search).has('mobileGlassPreview');
-  const useMobileGlassHome = isCompactViewport || mobileGlassPreview;
+  const useMobileGlassHome = isAndroidNative() || mobileGlassPreview;
+  useEffect(() => {
+    document.body.classList.toggle('forma-app-ui', useMobileGlassHome);
+    return () => document.body.classList.remove('forma-app-ui');
+  }, [useMobileGlassHome]);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [pingEcho, setPingEcho] = useState<{ title: string; amount: string } | null>(null);
   const {
@@ -1674,8 +1676,8 @@ function App() {
         </div>
       )}
 
-      {/* Unified Mobile Floating Liquid Glass Bottom Dock */}
-      {!skylineOpen && (
+      {/* Unified Mobile Floating Liquid Glass Bottom Dock (Android App only) */}
+      {useMobileGlassHome && !skylineOpen && (
         <nav className="forma-mobile-dock" aria-label="Navigazione mobile">
           <button
             type="button"
@@ -1733,7 +1735,7 @@ function App() {
         </nav>
       )}
 
-      {mobileMoreOpen && (
+      {useMobileGlassHome && mobileMoreOpen && (
         <div className="forma-mobile-more-sheet" onClick={() => setMobileMoreOpen(false)}>
           <div className="forma-more-panel" onClick={e => e.stopPropagation()}>
             <div className="forma-more-head">

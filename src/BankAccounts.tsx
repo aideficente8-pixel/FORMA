@@ -15,6 +15,7 @@ import {
   Check,
 } from 'lucide-react';
 import { bankProviders } from './bankImport';
+import { isAndroidNative } from './nativePingBridge';
 import type { Database, Transaction, BankStatement, FormaAction } from './types';
 import {
   getAllAccountsWithBalances,
@@ -222,13 +223,19 @@ export default function BankAccounts({
   const debtPaidPct = debtTotal > 0 ? Math.max(0, Math.min(100, Math.round(((debtTotal - debtRemaining) / debtTotal) * 100))) : 0;
   const litLeds = Math.round((debtPaidPct / 100) * 10);
 
+  const isAndroidApp =
+    isAndroidNative() ||
+    (typeof location !== 'undefined' &&
+      location.hostname === 'localhost' &&
+      new URLSearchParams(location.search).has('mobileGlassPreview'));
+
   return (
-    <div className="bank-page lg-wallet-section">
-      {/* Top Header + Animated Liquid Glass Wallet Deck */}
+    <div className={`bank-page ${isAndroidApp ? 'lg-wallet-section' : ''}`}>
+      {/* Top Header */}
       <section className="card bank-intro">
         <div className="between">
           <h2>
-            <CreditCard /> Wallets · Le tue carte GBP
+            <CreditCard /> {isAndroidApp ? 'Wallets · Le tue carte GBP' : 'Carte e conti'}
           </h2>
           <button
             className="secondary"
@@ -240,119 +247,228 @@ export default function BankAccounts({
           </button>
         </div>
         <p>
-          Tocca o seleziona una carta dal deck Liquid Glass per aprire movimenti, rimborsi e fido.
+          {isAndroidApp
+            ? 'Tocca o seleziona una carta dal deck Liquid Glass per aprire movimenti, rimborsi e fido.'
+            : 'Visualizza e gestisci le tue carte di credito, debito e la disponibilità contanti. Seleziona una carta per visualizzarne lo storico dei movimenti, aggiungere spese o aggiornare il saldo.'}
         </p>
 
-        {/* Animated Liquid Glass Stacked Wallet Deck */}
-        <div
-          className="lg-wallet-deck"
-          style={{ ['--deck-height' as any]: `${Math.max(210, (accountsInfo.length - 1) * 68 + 132)}px` }}
-        >
-          {accountsInfo.map((c, idx) => {
-            const isSelected = selectedId === c.id;
-            const isCash = c.id === 'cash';
-            const meta = cardMetadata[c.id] || {
-              network: c.isCredit ? 'CREDIT' : 'DEBIT',
-              last4: '•••• ' + (c.id.slice(-4) || '0000'),
-              gradient: 'linear-gradient(135deg, #1e2430 0%, #13171f 100%)',
-              badgeBg: '#334155',
-              letter: c.name.slice(0, 1).toUpperCase(),
-              tint: 'radial-gradient(circle at 86% 18%, rgba(56, 226, 255, 0.18), transparent 56%)',
-            };
+        {isAndroidApp ? (
+          <>
+            {/* Animated Liquid Glass Stacked Wallet Deck (Android App) */}
+            <div
+              className="lg-wallet-deck"
+              style={{ ['--deck-height' as any]: `${Math.max(210, (accountsInfo.length - 1) * 68 + 132)}px` }}
+            >
+              {accountsInfo.map((c, idx) => {
+                const isSelected = selectedId === c.id;
+                const isCash = c.id === 'cash';
+                const meta = cardMetadata[c.id] || {
+                  network: c.isCredit ? 'CREDIT' : 'DEBIT',
+                  last4: '•••• ' + (c.id.slice(-4) || '0000'),
+                  gradient: 'linear-gradient(135deg, #1e2430 0%, #13171f 100%)',
+                  badgeBg: '#334155',
+                  letter: c.name.slice(0, 1).toUpperCase(),
+                  tint: 'radial-gradient(circle at 86% 18%, rgba(56, 226, 255, 0.18), transparent 56%)',
+                };
 
-            const mainValue = money(c.displayBalance);
-            const label = isCash
-              ? 'Disponibilità reale'
-              : c.isCredit
-              ? 'Credito disponibile'
-              : 'Saldo disponibile';
+                const mainValue = money(c.displayBalance);
+                const label = isCash
+                  ? 'Disponibilità reale'
+                  : c.isCredit
+                  ? 'Credito disponibile'
+                  : 'Saldo disponibile';
 
-            return (
-              <div
-                key={c.id}
-                data-idx={idx}
-                className={`lg-wallet-card ${isSelected ? 'is-active' : ''}`}
-                style={{
-                  ['--card-idx' as any]: idx,
-                  ['--card-tint' as any]: meta.tint,
-                }}
-                onClick={() => setSelectedId(c.id)}
-              >
-                <div className="lg-w-top">
-                  <div className="lg-w-bank">
-                    <span className="lg-w-ico" style={{ background: meta.badgeBg }}>
-                      {meta.letter}
-                    </span>
-                    <span>{c.name}</span>
+                return (
+                  <div
+                    key={c.id}
+                    data-idx={idx}
+                    className={`lg-wallet-card ${isSelected ? 'is-active' : ''}`}
+                    style={{
+                      ['--card-idx' as any]: idx,
+                      ['--card-tint' as any]: meta.tint,
+                    }}
+                    onClick={() => setSelectedId(c.id)}
+                  >
+                    <div className="lg-w-top">
+                      <div className="lg-w-bank">
+                        <span className="lg-w-ico" style={{ background: meta.badgeBg }}>
+                          {meta.letter}
+                        </span>
+                        <span>{c.name}</span>
+                      </div>
+                      <div className="lg-w-right">
+                        {!isCash && <div className="lg-w-chip" />}
+                        <button
+                          type="button"
+                          className="lg-w-edit"
+                          title={`Modifica valori di ${c.name}`}
+                          onClick={e => {
+                            e.stopPropagation();
+                            openEditModal(c);
+                          }}
+                        >
+                          <Pencil size={11} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="lg-w-mid">
+                      <span className="lg-w-sub">{label}</span>
+                      <strong className="lg-w-bal">{mainValue}</strong>
+                    </div>
+
+                    <div className="lg-w-bot">
+                      <span>{meta.last4}</span>
+                      <span className="lg-w-type-pill">
+                        {isSelected ? 'ATTIVA' : isCash ? 'CONTANTI' : c.isCredit ? 'CREDIT' : 'DEBIT'}
+                      </span>
+                    </div>
                   </div>
-                  <div className="lg-w-right">
-                    {!isCash && <div className="lg-w-chip" />}
-                    <button
-                      type="button"
-                      className="lg-w-edit"
-                      title={`Modifica valori di ${c.name}`}
-                      onClick={e => {
-                        e.stopPropagation();
-                        openEditModal(c);
-                      }}
-                    >
-                      <Pencil size={11} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="lg-w-mid">
-                  <span className="lg-w-sub">{label}</span>
-                  <strong className="lg-w-bal">{mainValue}</strong>
-                </div>
-
-                <div className="lg-w-bot">
-                  <span>{meta.last4}</span>
-                  <span className="lg-w-type-pill">
-                    {isSelected ? 'ATTIVA' : isCash ? 'CONTANTI' : c.isCredit ? 'CREDIT' : 'DEBIT'}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* GBP Credit Utilization & 10-LED Debt Payoff Meter */}
-        <div className="lg-meters-grid">
-          <div className="lg-meter-card">
-            <div className="lg-meter-head">
-              <span>GBP Credit Utilization</span>
-              <strong className="cyan">{overallUtilPct}% used</strong>
-            </div>
-            <div className="lg-util-track">
-              <div className="lg-util-fill" style={{ width: `${overallUtilPct}%` }} />
-            </div>
-            <div className="lg-meter-sub">
-              <span>Usato: {money(totalCreditUsed)}</span>
-              <span>Disponibile: {money(totalCreditAvail)}</span>
-            </div>
-          </div>
-
-          <div className="lg-meter-card lime-rim">
-            <div className="lg-meter-head">
-              <span style={{ color: '#fff' }}>Debt Payoff Meter</span>
-              <strong className="lime">{debtPaidPct}% estinto</strong>
-            </div>
-            <div className="lg-led-meter" aria-label={`Debito estinto al ${debtPaidPct}%`}>
-              {Array.from({ length: 10 }, (_, i) => {
-                let cls = 'lg-led-seg';
-                if (i < litLeds) {
-                  cls += i < 2 ? ' on-cyan' : i < 5 ? ' on-teal' : ' on-lime';
-                }
-                return <span key={i} className={cls} />;
+                );
               })}
             </div>
-            <div className="lg-meter-sub">
-              <span>Residuo: {money(debtRemaining)}</span>
-              <span>{db.debts.length} debiti collegati</span>
+
+            {/* GBP Credit Utilization & 10-LED Debt Payoff Meter (Android App) */}
+            <div className="lg-meters-grid">
+              <div className="lg-meter-card">
+                <div className="lg-meter-head">
+                  <span>GBP Credit Utilization</span>
+                  <strong className="cyan">{overallUtilPct}% used</strong>
+                </div>
+                <div className="lg-util-track">
+                  <div className="lg-util-fill" style={{ width: `${overallUtilPct}%` }} />
+                </div>
+                <div className="lg-meter-sub">
+                  <span>Usato: {money(totalCreditUsed)}</span>
+                  <span>Disponibile: {money(totalCreditAvail)}</span>
+                </div>
+              </div>
+
+              <div className="lg-meter-card lime-rim">
+                <div className="lg-meter-head">
+                  <span style={{ color: '#fff' }}>Debt Payoff Meter</span>
+                  <strong className="lime">{debtPaidPct}% estinto</strong>
+                </div>
+                <div className="lg-led-meter" aria-label={`Debito estinto al ${debtPaidPct}%`}>
+                  {Array.from({ length: 10 }, (_, i) => {
+                    let cls = 'lg-led-seg';
+                    if (i < litLeds) {
+                      cls += i < 2 ? ' on-cyan' : i < 5 ? ' on-teal' : ' on-lime';
+                    }
+                    return <span key={i} className={cls} />;
+                  })}
+                </div>
+                <div className="lg-meter-sub">
+                  <span>Residuo: {money(debtRemaining)}</span>
+                  <span>{db.debts.length} debiti collegati</span>
+                </div>
+              </div>
             </div>
+          </>
+        ) : (
+          /* Original Mac Website Virtual Luxury Cards Deck */
+          <div className="luxury-cards-deck">
+            {accountsInfo.map(c => {
+              const isSelected = selectedId === c.id;
+              const isCash = c.id === 'cash';
+              const meta = cardMetadata[c.id] || {
+                network: c.isCredit ? 'CREDIT' : 'DEBIT',
+                last4: '•••• ' + (c.id.slice(-4) || '0000'),
+                gradient: 'linear-gradient(135deg, #1e2430 0%, #13171f 100%)',
+                badgeBg: '#334155',
+                letter: c.name.slice(0, 1).toUpperCase(),
+                tint: '',
+              };
+
+              const mainValue = money(c.displayBalance);
+              const label = isCash
+                ? 'Disponibilità reale'
+                : c.isCredit
+                ? 'Credito disponibile'
+                : 'Saldo disponibile';
+
+              const limit = c.creditLimit;
+              const usedDebt = c.usedCredit ?? c.rawBalance;
+              const utilizationPct = c.utilizationPct ?? 0;
+
+              return (
+                <div
+                  key={c.id}
+                  className={`virtual-bank-card ${isSelected ? 'is-active' : ''}`}
+                  style={{ background: meta.gradient }}
+                  onClick={() => setSelectedId(c.id)}
+                >
+                  {isSelected && <span className="card-active-pill">ATTIVA</span>}
+
+                  <div className="card-top-row">
+                    <div className="card-chip-wrap">
+                      {isCash ? (
+                        <span className="card-cash-icon">💵</span>
+                      ) : (
+                        <>
+                          <div className="card-emv-chip" />
+                          <span className="card-contactless">)))</span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="card-top-actions">
+                      <span className={`card-badge-pill ${c.isCredit ? 'credit' : isCash ? 'cash' : 'debit'}`}>
+                        {isCash ? 'FISICO' : c.isCredit ? 'CREDIT' : 'DEBIT'}
+                      </span>
+                      <button
+                        type="button"
+                        className="card-quick-edit-btn"
+                        title={`Modifica valori di ${c.name}`}
+                        onClick={e => {
+                          e.stopPropagation();
+                          openEditModal(c);
+                        }}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="card-center-row">
+                    <span className="card-account-title">
+                      {c.name} · {label}
+                    </span>
+                    <strong className="card-balance-val">{mainValue}</strong>
+
+                    {c.isCredit && (
+                      <div className="card-limit-wrap">
+                        <div className="card-limit-track">
+                          <div
+                            className="card-limit-bar"
+                            style={{
+                              width: `${utilizationPct}%`,
+                              background:
+                                utilizationPct > 80
+                                  ? 'linear-gradient(90deg, #f59e0b, #ef4444)'
+                                  : 'linear-gradient(90deg, #34d399, #ddff3e)',
+                            }}
+                          />
+                        </div>
+                        <div className="card-limit-caption">
+                          <span>Fido: {limit !== undefined ? money(limit) : '—'}</span>
+                          <span className="card-available-val" style={{ color: '#ff9800' }}>
+                            Usato: {money(usedDebt)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="card-bottom-row">
+                    <span className="card-digits">{meta.last4}</span>
+                    <span className="card-network-label">{meta.network}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        )}
       </section>
 
       {/* Selected Card Transaction History Section (Like Income / Expense) */}

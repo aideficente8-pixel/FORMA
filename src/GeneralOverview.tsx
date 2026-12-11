@@ -66,10 +66,10 @@ function MonthlyBars({
     <div className="ov-bars">
       <div className="ov-chart-legend">
         <span>
-          <i style={{ background: '#ccff33' }} /> Entrate
+          <i style={{ background: '#34d399' }} /> Entrate
         </span>
         <span>
-          <i style={{ background: '#38e2ff' }} /> Uscite
+          <i style={{ background: '#fb7185' }} /> Uscite
         </span>
       </div>
       <div className="ov-chart-shell">
@@ -190,81 +190,29 @@ export default function GeneralOverview({
     return row.account || (row.type === 'Income' ? 'Entrata' : 'Uscita');
   }
 
-  const savingsTotal = useMemo(() => savingsBalance(db), [db]);
-  const savingsBarPct = Math.max(12, Math.min(100, income > 0 ? Math.round((savingsTotal / Math.max(income, 1000)) * 100) : 55));
-
-  const heroSegments = useMemo(() => {
-    const circ = 326;
-    const gap = 4;
-    const palette = ['#ccff33', '#38e2ff', '#9e7bff', '#ffb443'];
-    const vals = categories.length
-      ? [
-          ...categories.slice(0, 3).map(c => c.amount),
-          ...(categories.length > 3 ? [categories.slice(3).reduce((s, c) => s + c.amount, 0)] : []),
-        ]
-      : [42, 24, 18, 16];
-    const sumVals = vals.reduce((s, n) => s + n, 0) || 1;
-    const usable = circ - vals.length * gap;
-    let off = 0;
-    return vals.map((v, i) => {
-      const len = Math.max(10, Math.round((v / sumVals) * usable));
-      const item = { color: palette[i % palette.length], dash: `${len} ${circ - len}`, off: -off };
-      off += len + gap;
-      return item;
-    });
-  }, [categories]);
-
   return (
-    <div className="fin-overview ov-velvet lg-desktop-home">
+    <div className="fin-overview ov-velvet">
       {/* Column 1: Saldo Netto Hero + Andamento Mensile + Risparmi/DEBs */}
       <div className="fin-column fin-main-column">
-        <section className="fin-panel fin-hero ov-hero-velvet lg-desktop-hero">
+        <section className="fin-panel fin-hero ov-hero-velvet">
           <div className="fin-panel-heading">
             <h2>SALDO NETTO · {period === 'Anno' ? year : `${months[month].toUpperCase()} ${year}`}</h2>
             <div className="ov-hero-head-right">
-              <span className="ov-liq-badge">
-                Liquidità reale: <b>{money(liquidTotal)}</b>
+              <span className="ov-kpi-pill">
+                {income ? `${((net / income) * 100).toFixed(1)}% netto` : '0% netto'}
               </span>
               {link('Year Overview', 'Apri analisi del saldo')}
             </div>
           </div>
-
-          <div className="lg-desktop-hero-body">
-            <div className="lg-desktop-ring-wrap">
-              <svg viewBox="0 0 130 130" className="lg-desktop-ring-svg" aria-hidden="true">
-                <circle cx="65" cy="65" r="52" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="11" />
-                {heroSegments.map((s, idx) => (
-                  <circle
-                    key={idx}
-                    cx="65"
-                    cy="65"
-                    r="52"
-                    fill="none"
-                    stroke={s.color}
-                    strokeWidth="11"
-                    strokeDasharray={s.dash}
-                    strokeDashoffset={s.off}
-                  />
-                ))}
-              </svg>
-              <div className="lg-desktop-ring-core">
-                <small>NETTO</small>
-                <span>{fmtShort(net)}</span>
-              </div>
-            </div>
-
-            <div className="lg-desktop-hero-nums">
-              <strong className="fin-hero-value">
-                {net > 0 ? '+' : ''}
-                {money(net)}
-              </strong>
-              <div className="lg-desktop-hero-pills">
-                <span className="lg-hp-in">Entrate +{money(income)}</span>
-                <span className="lg-hp-out">Uscite −{money(expense)}</span>
-              </div>
-            </div>
+          <strong className="fin-hero-value">
+            {net > 0 ? '+' : ''}
+            {money(net)}
+          </strong>
+          <div className="fin-hero-bottom">
+            <span className="ov-liq-badge">
+              Liquidità reale: <b>{money(liquidTotal)}</b>
+            </span>
           </div>
-
           <div className="fin-spark" aria-hidden="true">
             {monthlyNet.map((value, index) => (
               <i
@@ -288,20 +236,17 @@ export default function GeneralOverview({
         </section>
 
         <div className="fin-bottom-pair">
-          <button type="button" className="fin-panel fin-saving ov-saving-velvet lg-kpi-saving" onClick={() => onNavigate('Risparmi')}>
+          <button type="button" className="fin-panel fin-saving ov-saving-velvet" onClick={() => onNavigate('Risparmi')}>
             <span>
               <PiggyBank size={14} /> RISPARMI
             </span>
-            <strong>{money(savingsTotal)}</strong>
-            <div className="lg-inline-bar">
-              <i style={{ width: `${savingsBarPct}%`, background: 'linear-gradient(90deg, #38e2ff, #ccff33)' }} />
-            </div>
+            <strong>{money(savingsBalance(db))}</strong>
             <small>
               Totale accumulato <ChevronRight size={12} />
             </small>
           </button>
 
-          <button type="button" className="fin-panel fin-debt ov-debt-velvet lg-kpi-debt" onClick={() => onNavigate('DEBS Manager')}>
+          <button type="button" className="fin-panel fin-debt ov-debt-velvet" onClick={() => onNavigate('DEBS Manager')}>
             <span className="ov-debt-top">
               <span>
                 <Wallet size={14} /> DEBS · RESIDUO
@@ -309,9 +254,6 @@ export default function GeneralOverview({
               <em className="ov-debt-pct">{debtPaidPct}%</em>
             </span>
             <strong>{money(remaining)}</strong>
-            <div className="lg-inline-bar">
-              <i style={{ width: `${Math.max(8, debtPaidPct)}%`, background: 'linear-gradient(90deg, #9e7bff, #ffb443)' }} />
-            </div>
             <small>
               {db.debts.filter(debt => debt.remaining > 0).length} piani attivi <ChevronRight size={12} />
             </small>

@@ -491,7 +491,7 @@ body,
   display: none;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1100px) {
   /* Hide desktop sidebar & cramped desktop chrome on mobile */
   .app > aside {
     display: none !important;
@@ -1747,7 +1747,7 @@ body,
   display: none;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1100px) {
   .forma-mobile-header {
     display: flex;
     align-items: center;
@@ -1975,7 +1975,7 @@ body,
   flex-shrink: 0 !important;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1100px) {
   /* Perfectly centered text inside mobile year pill */
   .forma-mh-year {
     display: inline-flex;

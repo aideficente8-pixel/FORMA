@@ -15,6 +15,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { debtPeriod, importDebtLedger, ledgerRows } from './debtLedger';
+import { isAndroidNative } from './nativePingBridge';
 import type { Database, Debt, FormaAction, ScheduledPayment } from './types';
 
 const money = (n: number) =>
@@ -252,7 +253,8 @@ export default function DebtManager({
         </div>
       </div>
 
-      {/* 10-LED Debt Payoff Meter (Liquid Glass Signature) */}
+      {/* 10-LED Debt Payoff Meter (Android App Liquid Glass only) */}
+      {(isAndroidNative() || (typeof location !== 'undefined' && location.hostname === 'localhost' && new URLSearchParams(location.search).has('mobileGlassPreview'))) && (
       <div className="lg-meter-card lime-rim lg-debs-led-banner">
         <div className="lg-meter-head">
           <span style={{ color: '#fff', fontWeight: 700 }}>Debt Payoff Meter · Rientro complessivo</span>
@@ -271,6 +273,7 @@ export default function DebtManager({
           <span>Residuo: {money(remainingDebtTotal)}</span>
         </div>
       </div>
+      )}
 
       {/* Layout a RIGHE ORIZZONTALI (ottimizzato 16:9) */}
       <div className="card debt-horizontal-ledger">
