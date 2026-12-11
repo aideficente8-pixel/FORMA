@@ -80,6 +80,7 @@ const YearOverview = lazy(() => import('./YearOverview'));
 const LivePingView = lazy(() => import('./LivePingView'));
 const AccountAuthModal = lazy(() => import('./AccountAuthModal'));
 const MobileGlassOverview = lazy(() => import('./MobileGlassOverview'));
+const MobileMovementsView = lazy(() => import('./MobileMovementsView'));
 
 const months = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
@@ -552,7 +553,7 @@ function App() {
           <strong className="forma-ping-echo-amt">{pingEcho.amount}</strong>
         </button>
       )}
-      <div className={`app ${skylineOpen ? 'skyline-open' : ''} ${useMobileGlassHome && view === 'Overview' && overviewMode === 'general' ? 'forma-live-mobile-home' : ''}`}>
+      <div className={`app ${skylineOpen ? 'skyline-open' : ''} ${useMobileGlassHome && view === 'Overview' && overviewMode === 'general' ? 'forma-live-mobile-home' : ''} ${useMobileGlassHome && view === 'Monthly IN/OUT' ? 'forma-live-mobile-movements' : ''}`}>
       <aside>
         <button
           className={`brand ${view === 'AI Gemini' ? 'ai-active' : ''}`}
@@ -743,7 +744,27 @@ function App() {
                 ))}
               </nav>
 
-              {view === 'Monthly IN/OUT' && (
+              {view === 'Monthly IN/OUT' && useMobileGlassHome && (
+          <MobileMovementsView
+            db={db}
+            month={month}
+            year={year}
+            period={period}
+            onSelectMonth={mIdx => {
+              setMonth(mIdx);
+              setPeriod('Mese');
+            }}
+            onAdd={(c, s, type) => openTransaction(type || 'Expense', c, s)}
+            onEdit={t => openTransaction(t.type, undefined, undefined, t)}
+            onCategory={t => {
+              setEditTag(t || null);
+              setTagImageData(t?.image?.startsWith('data:') ? t.image : '');
+              setModal('tag');
+            }}
+          />
+        )}
+
+        {view === 'Monthly IN/OUT' && !useMobileGlassHome && (
                 <div className="movement-view-controls">
                   <div className="category-view-tabs">
                     <button
@@ -1005,7 +1026,27 @@ function App() {
           />
         )}
 
-        {view === 'Monthly IN/OUT' && (
+        {view === 'Monthly IN/OUT' && useMobileGlassHome && (
+          <MobileMovementsView
+            db={db}
+            month={month}
+            year={year}
+            period={period}
+            onSelectMonth={mIdx => {
+              setMonth(mIdx);
+              setPeriod('Mese');
+            }}
+            onAdd={(c, s, type) => openTransaction(type || 'Expense', c, s)}
+            onEdit={t => openTransaction(t.type, undefined, undefined, t)}
+            onCategory={t => {
+              setEditTag(t || null);
+              setTagImageData(t?.image?.startsWith('data:') ? t.image : '');
+              setModal('tag');
+            }}
+          />
+        )}
+
+        {view === 'Monthly IN/OUT' && !useMobileGlassHome && (
           <>
             {incomeAllocation ? (
               <IncomeAllocation
