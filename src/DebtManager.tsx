@@ -252,6 +252,26 @@ export default function DebtManager({
         </div>
       </div>
 
+      {/* 10-LED Debt Payoff Meter (Liquid Glass Signature) */}
+      <div className="lg-meter-card lime-rim lg-debs-led-banner">
+        <div className="lg-meter-head">
+          <span style={{ color: '#fff', fontWeight: 700 }}>Debt Payoff Meter · Rientro complessivo</span>
+          <strong className="lime">{paidPct}% estinto</strong>
+        </div>
+        <div className="lg-led-meter" aria-label={`Debito estinto al ${paidPct}%`}>
+          {Array.from({ length: 10 }, (_, i) => {
+            const lit = Math.round((paidPct / 100) * 10);
+            let cls = 'lg-led-seg';
+            if (i < lit) cls += i < 2 ? ' on-cyan' : i < 5 ? ' on-teal' : ' on-lime';
+            return <span key={i} className={cls} />;
+          })}
+        </div>
+        <div className="lg-meter-sub">
+          <span>Rimborsato: {money(paidDebtTotal)}</span>
+          <span>Residuo: {money(remainingDebtTotal)}</span>
+        </div>
+      </div>
+
       {/* Layout a RIGHE ORIZZONTALI (ottimizzato 16:9) */}
       <div className="card debt-horizontal-ledger">
         <div className="debt-ledger-filter-bar">

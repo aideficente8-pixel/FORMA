@@ -620,6 +620,71 @@ function App() {
       </aside>
 
       <main>
+        {/* Unified Mobile Liquid Glass Header for all non-Home screens */}
+        {useMobileGlassHome && !(view === 'Overview' && overviewMode === 'general') && (
+          <header className="forma-mobile-header">
+            <div className="forma-mh-left">
+              <button
+                type="button"
+                className="forma-mh-logo"
+                onClick={() => navigateView('Overview')}
+                aria-label="Torna a Home"
+              >
+                FORM<span>A</span>
+              </button>
+              <span className="forma-mh-sep">·</span>
+              <strong className="forma-mh-title">
+                {view === 'Monthly IN/OUT'
+                  ? 'Movimenti'
+                  : view === 'Carte e conti'
+                  ? 'Carte'
+                  : view === 'Year Overview'
+                  ? 'Analisi'
+                  : view === 'DEBS Manager'
+                  ? 'DEBs'
+                  : view}
+              </strong>
+            </div>
+
+            <div className="forma-mh-actions">
+              <select
+                className="forma-mh-year"
+                aria-label="Anno"
+                value={year}
+                onChange={e => setYear(+e.target.value)}
+              >
+                {Array.from({ length: 12 }, (_, i) => (
+                  <option key={i} value={2024 + i}>
+                    {2024 + i}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="forma-mh-btn"
+                aria-label="Skyline 24h"
+                onClick={() => setSkylineOpen(true)}
+              >
+                <SunMoon size={15} />
+              </button>
+              {view !== 'AI Gemini' && (
+                <button
+                  type="button"
+                  className="forma-mh-btn lime"
+                  aria-label="Nuovo movimento"
+                  onClick={() =>
+                    openTransaction(
+                      view === 'Monthly IN/OUT' && movementScope === 'Income' ? 'Income' : 'Expense'
+                    )
+                  }
+                >
+                  <Plus size={16} />
+                </button>
+              )}
+            </div>
+          </header>
+        )}
+
         <header className="fin-topbar">
           <nav className="fin-topnav" aria-label="Navigazione principale">
             {[
