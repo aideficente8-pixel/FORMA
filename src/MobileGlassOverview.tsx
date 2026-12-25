@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, Plus, SunMoon } from 'lucide-react';
-import { savingsBalance } from './savings';
-import { getAllAccountsWithBalances } from './accountUtils';
+import { savingsPeriod } from './savings';
+import { debtPeriod } from './debtLedger';
+import { countsInNetBalance, getAllAccountsWithBalances } from './accountUtils';
 import type { Database, Transaction } from './types';
 
+const round2 = (value: number) => Math.round(value * 100) / 100 || 0;
+
 const money = (value: number) =>
-  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 2 }).format(value);
+  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 2 }).format(round2(value));
 
 const fmtCompact = (value: number) => {
   const abs = Math.abs(value);
@@ -86,20 +89,35 @@ export default function MobileGlassOverview({
   );
 
   const income = useMemo(
-    () => current.filter(row => row.type === 'Income').reduce((sum, row) => sum + row.amount, 0),
-    [current]
+    () =>
+      round2(
+        current
+          .filter(row => countsInNetBalance(row, db.bankStatements, db.tags) && row.type === 'Income')
+          .reduce((sum, row) => sum + row.amount, 0)
+      ),
+    [current, db.bankStatements, db.tags]
   );
   const expense = useMemo(
-    () => current.filter(row => row.type === 'Expense').reduce((sum, row) => sum + row.amount, 0),
-    [current]
+    () =>
+      round2(
+        current
+          .filter(row => countsInNetBalance(row, db.bankStatements, db.tags) && row.type === 'Expense')
+          .reduce((sum, row) => sum + row.amount, 0)
+      ),
+    [current, db.bankStatements, db.tags]
   );
-  const net = income - expense;
+  const net = round2(income - expense);
 
-  const savings = useMemo(() => savingsBalance(db), [db]);
-  const debtTotal = useMemo(() => db.debts.reduce((sum, debt) => sum + debt.total, 0), [db.debts]);
-  const remaining = useMemo(() => db.debts.reduce((sum, debt) => sum + debt.remaining, 0), [db.debts]);
-  const debtPaidPct = debtTotal > 0 ? Math.max(4, Math.min(100, Math.round(((debtTotal - remaining) / debtTotal) * 100))) : 0;
-  const savingsBarPct = Math.max(12, Math.min(100, income > 0 ? Math.round((savings / Math.max(income, 1000)) * 100) : 55));
+  const periodMonth = period === 'Anno' ? undefined : month;
+  const periodShort = period === 'Anno' ? String(year) : SHORT_MONTHS[month];
+  const periodSavings = useMemo(() => savingsPeriod(db, year, periodMonth), [db, year, periodMonth]);
+  const periodDebt = useMemo(() => debtPeriod(db, year, periodMonth), [db, year, periodMonth]);
+  const debtPeriodTotal = Math.round((periodDebt.paid + periodDebt.due) * 100) / 100;
+  const debtPaidPct = debtPeriodTotal > 0 ? Math.max(4, Math.min(100, Math.round((periodDebt.paid / debtPeriodTotal) * 100))) : 0;
+  const savingsBarPct =
+    periodSavings.net > 0
+      ? Math.max(12, Math.min(100, income > 0 ? Math.round((periodSavings.net / Math.max(income, 1)) * 100) : 55))
+      : 4;
 
   const liquid = useMemo(
     () =>
@@ -116,7 +134,7 @@ export default function MobileGlassOverview({
       let mIn = 0;
       let mOut = 0;
       for (const row of db.transactions) {
-        if (!row.date.startsWith(prefix)) continue;
+        if (!countsInNetBalance(row, db.bankStatements, db.tags) || !row.date.startsWith(prefix)) continue;
         if (row.type === 'Income') mIn += row.amount;
         else if (row.type === 'Expense') mOut += row.amount;
       }
@@ -141,7 +159,7 @@ export default function MobileGlassOverview({
     const gap = 4;
     const byCat = new Map<string, number>();
     for (const row of current) {
-      if (row.type !== 'Expense') continue;
+      if (row.isGift || row.type !== 'Expense') continue;
       const tagId = row.tags[0] || 'other';
       byCat.set(tagId, (byCat.get(tagId) || 0) + row.amount);
     }
@@ -178,8 +196,7 @@ export default function MobileGlassOverview({
   const recent = useMemo(
     () =>
       current
-        .slice()
-        .sort((a, b) => b.date.localeCompare(a.date))
+        .toSorted((a, b) => b.date.localeCompare(a.date))
         .slice(0, 5),
     [current]
   );
@@ -325,8 +342,11 @@ export default function MobileGlassOverview({
           className="mgh-glass-card mgh-kpi-btn"
           onClick={() => onNavigate('Risparmi')}
         >
-          <span className="mgh-kpi-lbl">RISPARMI</span>
-          <strong className="mgh-kpi-val cyan">{money(savings)}</strong>
+          <span className="mgh-kpi-lbl">RISPARMI · {periodShort}</span>
+          <strong className="mgh-kpi-val cyan">
+            {periodSavings.net < 0 ? '−' : ''}
+            {money(Math.abs(periodSavings.net))}
+          </strong>
           <div className="mgh-bar">
             <i
               style={{
@@ -342,8 +362,8 @@ export default function MobileGlassOverview({
           className="mgh-glass-card mgh-kpi-btn"
           onClick={() => onNavigate('DEBS Manager')}
         >
-          <span className="mgh-kpi-lbl">DEBS · RESIDUO</span>
-          <strong className="mgh-kpi-val">{money(remaining)}</strong>
+          <span className="mgh-kpi-lbl">DEBS · {periodShort}</span>
+          <strong className="mgh-kpi-val">{money(debtPeriodTotal)}</strong>
           <div className="mgh-bar">
             <i
               style={{
@@ -428,7 +448,10 @@ export default function MobileGlassOverview({
               onClick={() => onEdit(row)}
             >
               <div className="mgh-tx-left">
-                <b>{getTxTitle(row)}</b>
+                <b>
+                  {getTxTitle(row)}
+                  {row.isGift && <span className="tx-gift-badge">Regalo</span>}
+                </b>
                 <small>
                   {new Date(`${row.date}T12:00:00`).toLocaleDateString('it-IT', {
                     day: 'numeric',

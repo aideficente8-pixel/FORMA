@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, X, Pencil } from 'lucide-react';
 import MerchantMark from './MerchantMark';
 import { sourceSummary, unassignedExpense } from './incomeSources';
+import { countsInNetBalance } from './accountUtils';
 import type { Database, IncomeSource, Tag, Transaction } from './types';
 
 const money = (value: number) =>
@@ -95,12 +96,18 @@ export default function MobileMovementsView({
   );
 
   const totalIncome = useMemo(
-    () => periodTxs.filter(t => t.type === 'Income').reduce((s, t) => s + t.amount, 0),
-    [periodTxs]
+    () =>
+      periodTxs
+        .filter(t => countsInNetBalance(t, db.bankStatements, db.tags) && t.type === 'Income')
+        .reduce((s, t) => s + t.amount, 0),
+    [periodTxs, db.bankStatements, db.tags]
   );
   const totalExpense = useMemo(
-    () => periodTxs.filter(t => t.type === 'Expense').reduce((s, t) => s + t.amount, 0),
-    [periodTxs]
+    () =>
+      periodTxs
+        .filter(t => countsInNetBalance(t, db.bankStatements, db.tags) && t.type === 'Expense')
+        .reduce((s, t) => s + t.amount, 0),
+    [periodTxs, db.bankStatements, db.tags]
   );
 
   // 12 months pill strip
@@ -110,13 +117,13 @@ export default function MobileMovementsView({
       let mIn = 0;
       let mOut = 0;
       for (const row of db.transactions) {
-        if (!row.date.startsWith(prefix)) continue;
+        if (!countsInNetBalance(row, db.bankStatements, db.tags) || !row.date.startsWith(prefix)) continue;
         if (row.type === 'Income') mIn += row.amount;
         else if (row.type === 'Expense') mOut += row.amount;
       }
       return { index: mIdx, label: SHORT_MONTHS[mIdx], net: mIn - mOut };
     });
-  }, [db.transactions, year]);
+  }, [db.transactions, db.bankStatements, db.tags, year]);
 
   // Category carousel deck sorted by period spend descending
   const categoryCards = useMemo(() => {
@@ -124,7 +131,7 @@ export default function MobileMovementsView({
     return expenseTags
       .map(tag => {
         const spent = periodTxs
-          .filter(t => t.type === 'Expense' && t.tags.includes(tag.id))
+          .filter(t => !t.isGift && t.type === 'Expense' && t.tags.includes(tag.id))
           .reduce((s, t) => s + t.amount, 0);
         const count = periodTxs.filter(t => t.tags.includes(tag.id)).length;
         const pct = totalExpense > 0 ? Math.round((spent / totalExpense) * 100) : 0;
@@ -165,8 +172,7 @@ export default function MobileMovementsView({
         }
         return true;
       })
-      .slice()
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .toSorted((a, b) => b.date.localeCompare(a.date));
   }, [periodTxs, flowFilter, selectedCat, selectedSub, search, db.tags]);
 
   const { todayStr, yesterdayStr } = useMemo(() => {
@@ -343,7 +349,7 @@ export default function MobileMovementsView({
             >
               <div className="mmv-cm-top">
                 {tag.image?.startsWith('data:') ? (
-                  <img src={tag.image} alt="" className="mmv-cm-img" />
+                  <img src={tag.image} alt="" className="mmv-cm-img" loading="lazy" decoding="async" />
                 ) : (
                   <span className="mmv-cm-ico">{isEmoji ? tag.image : '●'}</span>
                 )}
@@ -474,7 +480,10 @@ export default function MobileMovementsView({
                         <div className="mmv-tx-left">
                           <MerchantMark transaction={row} />
                           <div className="mmv-tx-info">
-                            <b>{getTxTitle(row)}</b>
+                            <b>
+                              {getTxTitle(row)}
+                              {row.isGift && <span className="tx-gift-badge">Regalo</span>}
+                            </b>
                             <div className="mmv-tx-meta">
                               <span>{row.account}</span>
                               {primaryTag && (

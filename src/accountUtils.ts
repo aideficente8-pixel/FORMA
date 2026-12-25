@@ -70,6 +70,34 @@ export function getCreditCardNames(statements?: BankStatement[]): string[] {
 }
 
 /**
+ * Checks whether a transaction is charged directly on a credit card (e.g. Zable, Capital One)
+ * rather than paid from a debit/cash account.
+ * Repayments paid FROM a debit/cash account TO a credit card return false.
+ */
+export function isCreditCardTransaction(
+  t: Transaction,
+  statements?: BankStatement[],
+  tags?: Database['tags']
+): boolean {
+  const creditCards = getCreditCardNames(statements);
+  return creditCards.some(name => matchesAccount(t, name, tags));
+}
+
+/**
+ * Returns true if a transaction affects cashflow / Saldo Netto.
+ * Excludes gifts (isGift) and direct credit card charges (only repayments from debit/cash count).
+ */
+export function countsInNetBalance(
+  t: Transaction,
+  statements?: BankStatement[],
+  tags?: Database['tags']
+): boolean {
+  if (t.isGift) return false;
+  if (isCreditCardTransaction(t, statements, tags)) return false;
+  return true;
+}
+
+/**
  * Checks if an income transaction is "Tips" (Mance).
  * Rule: Tips are always physical cash in hand, never deposited directly to bank cards.
  */
@@ -124,6 +152,7 @@ export function matchesAccount(
 
   // Cash variations
   if (target === 'cash' || target === 'contanti') {
+    if (t.debtId && t.type === 'Expense') return acc === 'cash' || acc === 'contanti';
     if (acc === 'cash' || acc === 'contanti' || acc.includes('cash') || acc.includes('contant')) {
       return true;
     }
@@ -137,7 +166,7 @@ export function matchesAccount(
   // Barclays & Primary account variations
   if (target === 'barclays' || target === 'conto principale') {
     // If it's an expense completely funded by Tips (Cash), it's not a Barclays expense
-    if (t.type === 'Expense' && (t.funding?.Tips || 0) >= t.amount) {
+    if (!t.debtId && t.type === 'Expense' && (t.funding?.Tips || 0) >= t.amount) {
       return false;
     }
     if (acc === 'cash' || acc === 'contanti') {
@@ -276,6 +305,7 @@ export function isCreditCardRepaymentFor(
  */
 export function getCardExpenseAmount(t: Transaction, cardId: string): number {
   if (t.type !== 'Expense') return 0;
+  if (t.debtId) return t.amount;
   const acc = (t.account || '').trim().toLowerCase();
   const tipsFunded = t.funding?.Tips || 0;
 
@@ -309,6 +339,7 @@ export function getAccountTransactions(
   const entries: AccountTransactionEntry[] = [];
 
   for (const t of transactions) {
+    if (t.isGift) continue;
     if (startDate && t.date < startDate) continue;
 
     if (card.isCredit && isCreditCardRepaymentFor(t, card.name, tags, debts, creditCardNames)) {
@@ -383,7 +414,7 @@ export function computeAccountBalance(
     // when balance is already £0 (e.g. paying off a prior period on startDate)
     // does not create fake negative debt that offsets later purchases.
     // On the same date, process charges before repayments so same-day payoffs cancel out.
-    const chronological = entries.slice().sort((a, b) => {
+    const chronological = entries.toSorted((a, b) => {
       const dateCmp = a.transaction.date.localeCompare(b.transaction.date);
       if (dateCmp !== 0) return dateCmp;
       const orderA = a.role === 'expense' ? 0 : 1;

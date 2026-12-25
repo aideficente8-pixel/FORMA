@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import { NativeModalDialog } from './NativeModalDialog';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowUpRight,
@@ -6,6 +7,8 @@ import {
   Plus,
   Pencil,
   LayoutDashboard,
+  LayoutGrid,
+  Layers,
   Wallet,
   ChartNoAxesCombined,
   Download,
@@ -21,11 +24,11 @@ import {
   ShieldCheck,
   CreditCard,
   SunMoon,
-  Radio,
   Cloud,
   Home,
   MoreHorizontal,
   PiggyBank,
+  StickyNote,
   Zap,
 } from 'lucide-react';
 
@@ -47,6 +50,9 @@ import {
 } from './nativePingBridge';
 import { validateFunding, incomeSources } from './incomeSources';
 import { applyFormaActions, snapshot, undoForma } from './formaActions';
+import { reconcileSavingsTransactions } from './savings';
+import { reconcileCreditCardDebts } from './debtLedger';
+import { countsInNetBalance } from './accountUtils';
 import MonthBar from './MonthBar';
 import LivingSkyline from './LivingSkyline';
 import './style.css';
@@ -64,7 +70,6 @@ import type { Database, Transaction, Debt, Tag, FormaAction, CategorizationRule,
 
 // Lazy loaded views
 const BankAccounts = lazy(() => import('./BankAccounts'));
-const MonthReview = lazy(() => import('./MonthReview'));
 const BackupPanel = lazy(() => import('./BackupPanel'));
 const Budgetting = lazy(() => import('./Budgetting'));
 const Savings = lazy(() => import('./SavingsPage'));
@@ -80,6 +85,7 @@ const YearOverview = lazy(() => import('./YearOverview'));
 const LivePingView = lazy(() => import('./LivePingView'));
 const AccountAuthModal = lazy(() => import('./AccountAuthModal'));
 const MobileGlassOverview = lazy(() => import('./MobileGlassOverview'));
+const NotesPage = lazy(() => import('./NotesPage'));
 const MobileMovementsView = lazy(() => import('./MobileMovementsView'));
 
 const months = [
@@ -92,7 +98,7 @@ const money = (v: number) =>
     style: 'currency',
     currency: 'GBP',
     maximumFractionDigits: 2,
-  }).format(v);
+  }).format(Math.round(v * 100) / 100 || 0);
 
 const uid = () => crypto.randomUUID();
 
@@ -157,16 +163,18 @@ function App() {
         saved.summaryCardsVersion = 1;
       }
       return saved
-        ? {
-            ...saved,
-            transactions: saved.transactions.map((t: Transaction) => ({
-              ...t,
-              date: t.date
-                .split('-')
-                .map((p: string, i: number) => (i ? p.padStart(2, '0') : p))
-                .join('-'),
-            })),
-          }
+        ? reconcileCreditCardDebts(
+            reconcileSavingsTransactions({
+              ...saved,
+              transactions: saved.transactions.map((t: Transaction) => ({
+                ...t,
+                date: t.date
+                  .split('-')
+                  .map((p: string, i: number) => (i ? p.padStart(2, '0') : p))
+                  .join('-'),
+              })),
+            })
+          )
         : seed;
     } catch {
       return seed;
@@ -233,7 +241,9 @@ function App() {
   const inYear = db.transactions.filter(t => +t.date.slice(0, 4) === year);
   const monthly = (m: number) => inYear.filter(t => +t.date.slice(5, 7) === m + 1);
   const sum = (ts: Transaction[], type: string) =>
-    ts.filter(t => t.type === type).reduce((s, t) => s + t.amount, 0);
+    ts
+      .filter(t => countsInNetBalance(t, db.bankStatements, db.tags) && t.type === type)
+      .reduce((s, t) => s + t.amount, 0);
 
   const current = period === 'Anno' ? inYear : monthly(month);
   const income = sum(current, 'Income');
@@ -252,10 +262,10 @@ function App() {
   const nav = [
     ['Overview', LayoutDashboard],
     ['Monthly IN/OUT', Wallet],
-    ['Live Ping', Radio],
     ['Carte e conti', CreditCard],
     ['Calendario', CalendarDays],
     ['Year Overview', ChartNoAxesCombined],
+    ['Note', StickyNote],
   ] as const;
 
   const dbRef = useRef(db);
@@ -382,8 +392,9 @@ function App() {
 
   function runActions(actions: FormaAction[]) {
     const result = applyFormaActions(dbRef.current, actions);
-    dbRef.current = result.db;
-    setDb(result.db);
+    const nextDb = reconcileCreditCardDebts(result.db);
+    dbRef.current = nextDb;
+    setDb(nextDb);
     if (result.effects.month !== undefined) setMonth(result.effects.month);
     if (result.effects.year !== undefined) setYear(result.effects.year);
     if (result.effects.period) setPeriod(result.effects.period);
@@ -415,10 +426,8 @@ function App() {
     if (next !== 'AI Gemini') {
       const parts = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Europe/London',
-        year: 'numeric',
         month: 'numeric',
       }).formatToParts(new Date());
-      setYear(Number(parts.find(p => p.type === 'year')!.value));
       setMonth(Number(parts.find(p => p.type === 'month')!.value) - 1);
       setPeriod('Mese');
     }
@@ -512,7 +521,7 @@ function App() {
         if (t.incomeSource !== undefined && !incomeSources.includes(t.incomeSource)) throw Error();
       }
       if (confirm('Il ripristino sostituirà i dati attuali. Hai esportato il backup?')) {
-        setDb(v);
+        setDb(reconcileCreditCardDebts(reconcileSavingsTransactions(v)));
         setNotice('Backup ripristinato');
       }
     } catch {
@@ -553,7 +562,7 @@ function App() {
           <strong className="forma-ping-echo-amt">{pingEcho.amount}</strong>
         </button>
       )}
-      <div className={`app ${skylineOpen ? 'skyline-open' : ''} ${useMobileGlassHome && view === 'Overview' && overviewMode === 'general' ? 'forma-live-mobile-home' : ''} ${useMobileGlassHome && view === 'Monthly IN/OUT' ? 'forma-live-mobile-movements' : ''}`}>
+      <div className={`app ${skylineOpen ? 'skyline-open' : ''} ${view === 'Overview' && overviewMode === 'general' && !useMobileGlassHome ? 'ov-general-fit' : ''} ${useMobileGlassHome && view === 'Overview' && overviewMode === 'general' ? 'forma-live-mobile-home' : ''} ${useMobileGlassHome && view === 'Monthly IN/OUT' ? 'forma-live-mobile-movements' : ''}`}>
       <aside>
         <button
           className={`brand ${view === 'AI Gemini' ? 'ai-active' : ''}`}
@@ -563,6 +572,19 @@ function App() {
         >
           <Flower size={33} />
         </button>
+        <button
+          type="button"
+          className="sidebar-add-btn"
+          title="Nuovo movimento"
+          aria-label="Nuovo movimento"
+          onClick={() =>
+            openTransaction(
+              view === 'Monthly IN/OUT' && movementScope === 'Income' ? 'Income' : 'Expense'
+            )
+          }
+        >
+          <Plus size={22} strokeWidth={2.6} />
+        </button>
         <div className="dock">
           <button
             className={`mobile-ai-link ${view === 'AI Gemini' ? 'active' : ''}`}
@@ -571,17 +593,77 @@ function App() {
           >
             <Flower size={21} />
           </button>
-          {nav.map(([name, Icon]) => (
-            <button
-              key={name}
-              title={name}
-              aria-label={name}
-              className={(name === 'Monthly IN/OUT' ? inMonthly : view === name) ? 'active' : ''}
-              onClick={() => navigateView(name)}
-            >
-              <Icon size={21} />
-            </button>
-          ))}
+          {nav.map(([name, Icon]) => {
+            if (name === 'Overview') {
+              const isOverview = view === 'Overview';
+              return (
+                <div
+                  key={name}
+                  className={`sidebar-overview-group ${isOverview ? 'is-active' : ''}`}
+                >
+                  <button
+                    title="Overview"
+                    aria-label="Overview"
+                    className={isOverview ? 'active' : ''}
+                    onClick={() => navigateView('Overview')}
+                  >
+                    <Icon size={21} />
+                  </button>
+                  <div
+                    className="sidebar-overview-sub"
+                    role="group"
+                    aria-label="Vista Overview"
+                  >
+                    <button
+                      type="button"
+                      title="Overview · Generale"
+                      aria-label="Overview Generale"
+                      aria-pressed={isOverview && overviewMode === 'general'}
+                      className={`sidebar-sub-btn ${isOverview && overviewMode === 'general' ? 'sub-active' : ''}`}
+                      onClick={() => {
+                        setOverviewMode('general');
+                        try {
+                          localStorage.setItem('forma-overview-mode', 'general');
+                        } catch {}
+                        if (!isOverview) navigateView('Overview');
+                      }}
+                    >
+                      <Layers size={13} />
+                      <span>Gen</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Overview · Widget"
+                      aria-label="Overview Widget"
+                      aria-pressed={isOverview && overviewMode === 'widgets'}
+                      className={`sidebar-sub-btn ${isOverview && overviewMode === 'widgets' ? 'sub-active' : ''}`}
+                      onClick={() => {
+                        setOverviewMode('widgets');
+                        try {
+                          localStorage.setItem('forma-overview-mode', 'widgets');
+                        } catch {}
+                        if (!isOverview) navigateView('Overview');
+                      }}
+                    >
+                      <LayoutGrid size={13} />
+                      <span>Wid</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <button
+                key={name}
+                title={name}
+                aria-label={name}
+                className={(name === 'Monthly IN/OUT' ? inMonthly : view === name) ? 'active' : ''}
+                onClick={() => navigateView(name)}
+              >
+                <Icon size={21} />
+              </button>
+            );
+          })}
         </div>
         <div className="dock bottom">
           <button
@@ -611,11 +693,17 @@ function App() {
             />
           </label>
           <button
-            className={`avatar ${cloudUser ? 'active' : ''}`}
-            title={cloudUser ? `Account Cloud: ${cloudUser.email}` : 'Accedi / Crea Account Cloud FORMA'}
-            aria-label="Account Cloud FORMA"
-            onClick={() => setAccountOpen(true)}
-            style={cloudUser ? { border: '1.5px solid #ddff3e', color: '#ddff3e', background: '#1d2410' } : undefined}
+            className={`avatar ${view === 'Live Ping' ? 'active' : ''}`}
+            title={cloudUser ? `Live Ping & Account (${cloudUser.email})` : 'Live Ping & Account Cloud'}
+            aria-label="Live Ping"
+            onClick={() => navigateView('Live Ping')}
+            style={
+              view === 'Live Ping'
+                ? { border: '1.5px solid #ddff3e', color: '#0b0e08', background: '#ddff3e' }
+                : cloudUser
+                ? { border: '1.5px solid #ddff3e', color: '#ddff3e', background: '#1d2410' }
+                : undefined
+            }
           >
             {cloudUser ? cloudUser.email[0].toUpperCase() : <Cloud size={17} />}
           </button>
@@ -688,48 +776,21 @@ function App() {
           </header>
         )}
 
-        <header className="fin-topbar">
-          <nav className="fin-topnav" aria-label="Navigazione principale">
-            {[
-              ['Overview', 'Overview'],
-              ['Monthly IN/OUT', 'IN / OUT'],
-              ['Live Ping', pendingPingCount > 0 ? `Live Ping (${pendingPingCount})` : 'Live Ping'],
-              ['Carte e conti', 'Carte'],
-              ['Calendario', 'Calendario'],
-              ['Year Overview', 'Analisi'],
-            ].map(([destination, label]) => (
-              <button
-                key={destination}
-                aria-current={(destination === 'Monthly IN/OUT' ? inMonthly : view === destination) ? 'page' : undefined}
-                className={(destination === 'Monthly IN/OUT' ? inMonthly : view === destination) ? 'active' : ''}
-                onClick={() => navigateView(destination)}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+        <MonthBar
+          month={month}
+          annual={period === 'Anno'}
+          year={year}
+          onYear={setYear}
+          onMonth={m => {
+            setMonth(m);
+            setPeriod('Mese');
+          }}
+          onAnnual={() => setPeriod('Anno')}
+        />
 
-          {view === 'Overview' && (
-            <div className="fin-overview-switch" role="group" aria-label="Vista Overview">
-              {(['general', 'widgets'] as const).map(mode => (
-                <button
-                  key={mode}
-                  className={overviewMode === mode ? 'active' : ''}
-                  aria-pressed={overviewMode === mode}
-                  onClick={() => {
-                    setOverviewMode(mode);
-                    try {
-                      localStorage.setItem('forma-overview-mode', mode);
-                    } catch {}
-                  }}
-                >
-                  {mode === 'general' ? 'Generale' : 'Widget'}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {inMonthly && (
+        {inMonthly && (
+          <header className="fin-topbar">
+            {inMonthly && (
             <div className="fin-monthly-top-controls">
               <nav className="category-view-tabs monthly-workspace-tabs" aria-label="Sezioni Monthly IN/OUT">
                 {monthlyViews.map(section => (
@@ -810,118 +871,25 @@ function App() {
             </div>
           )}
 
-          <button
-            className="fin-skyline-trigger"
-            title="Apri schermo Skyline 24h (Giorno / Notte)"
-            aria-label="Apri schermo Skyline"
-            onClick={() => setSkylineOpen(true)}
-          >
-            <SunMoon size={15} />
-            <span>Skyline</span>
-          </button>
-
-          <select
-            className="year"
-            aria-label="Anno"
-            value={year}
-            onChange={e => setYear(+e.target.value)}
-          >
-            {Array.from({ length: 12 }, (_, i) => (
-              <option key={i} value={2024 + i}>
-                {2024 + i}
-              </option>
-            ))}
-          </select>
-
-          {view !== 'AI Gemini' && (
-            <button
-              className="primary fin-new"
-              onClick={() =>
-                openTransaction(
-                  view === 'Monthly IN/OUT' && movementScope === 'Income' ? 'Income' : 'Expense'
-                )
-              }
-            >
-              <Plus size={15} />
-              <span>Nuovo movimento</span>
-            </button>
-          )}
-
-          {inMonthly && (
-            <button
-              className="primary fin-new fin-new-category"
-              onClick={() => {
-                setEditTag(null);
-                setTagImageData('');
-                setModal('tag');
-              }}
-            >
-              <Plus size={15} />
-              <span>Nuova categoria</span>
-            </button>
-          )}
-        </header>
+            {inMonthly && (
+              <button
+                className="primary fin-new fin-new-category"
+                onClick={() => {
+                  setEditTag(null);
+                  setTagImageData('');
+                  setModal('tag');
+                }}
+              >
+                <Plus size={15} />
+                <span>Nuova categoria</span>
+              </button>
+            )}
+          </header>
+        )}
 
         <h1 className="fin-page-title">
           {view === 'Overview' ? 'Overview' : inMonthly ? 'Monthly IN/OUT' : view}
         </h1>
-
-        {view !== 'AI Gemini' && (
-          <>
-            <MonthBar
-              month={month}
-              annual={period === 'Anno'}
-              onMonth={m => {
-                setMonth(m);
-                setPeriod('Mese');
-              }}
-              onAnnual={() => setPeriod('Anno')}
-            />
-            <div className="toolbar status-toolbar">
-              <span className="saved">
-                <i />
-                {syncError || 'Salvato sul dispositivo'}
-              </span>
-              <button
-                className={`backup-status ${workspaceSync.state === 'synced' ? 'saved' : workspaceSync.state === 'offline' || workspaceSync.state === 'error' ? 'error' : ''}`}
-                title={workspaceSync.message || 'Account Cloud & Sincronizzazione Mac ↔ Android'}
-                onClick={async () => {
-                  if (!cloudUser) {
-                    setAccountOpen(true);
-                    return;
-                  }
-                  const res = await syncWorkspaceNow({ force: true });
-                  setNotice(res.message);
-                }}
-              >
-                {cloudUser
-                  ? workspaceSync.state === 'synced'
-                    ? `Cloud ✓ rev ${workspaceSync.revision}`
-                    : workspaceSync.state === 'syncing'
-                    ? 'Cloud sync…'
-                    : workspaceSync.state === 'error'
-                    ? 'Cloud errore · apri'
-                    : `Cloud (${cloudUser.email.split('@')[0]})`
-                  : workspaceSync.state === 'synced'
-                  ? `Sync Mac ✓ rev ${workspaceSync.revision}`
-                  : workspaceSync.state === 'syncing'
-                  ? 'Sync in corso…'
-                  : 'Accedi Cloud'}
-              </button>
-              <button
-                className={`backup-status ${backup.state}`}
-                onClick={() => setBackupsOpen(true)}
-              >
-                {backup.state === 'saved'
-                  ? 'Backup sul Mac ✓'
-                  : backup.state === 'saving'
-                  ? 'Backup in corso…'
-                  : 'Backup non riuscito · riprova'}
-              </button>
-              <span className="demo">Valuta · GBP</span>
-            </div>
-          </>
-        )}
 
         {view === 'Overview' && overviewMode === 'general' && useMobileGlassHome && (
           <MobileGlassOverview
@@ -956,6 +924,23 @@ function App() {
             month={month}
             year={year}
             period={period}
+            onSaveNotes={(nextNotes, nextTags, label) => {
+              setDb(latest => ({
+                ...latest,
+                notes: nextNotes,
+                noteTags: nextTags,
+                aiUndo: [
+                  ...(latest.aiUndo || []).slice(-19),
+                  {
+                    id: uid(),
+                    at: new Date().toISOString(),
+                    labels: [label],
+                    snapshot: snapshot(latest),
+                  },
+                ],
+              }));
+              setNotice(label);
+            }}
             onNavigate={navigateView}
             onEdit={transaction => openTransaction(transaction.type, undefined, undefined, transaction)}
             onAdd={type => openTransaction(type || 'Expense')}
@@ -990,27 +975,6 @@ function App() {
             }}
             onAction={runActions}
           />
-        )}
-
-        {view === 'Overview' && period === 'Mese' && (
-          <details className="fin-review-details">
-            <summary>
-              Confronto e chiusura del mese <ChevronRight size={14} />
-            </summary>
-            <MonthReview
-              db={db}
-              month={month}
-              year={year}
-              onCheck={(key, check) =>
-                setDb(currentData => {
-                  const monthChecks = { ...currentData.monthChecks };
-                  if (check) monthChecks[key] = check;
-                  else delete monthChecks[key];
-                  return { ...currentData, monthChecks };
-                })
-              }
-            />
-          </details>
         )}
 
         {view === 'AI Gemini' && (
@@ -1171,21 +1135,18 @@ function App() {
                               title="Elimina movimento"
                               aria-label={`Elimina movimento ${t.description}`}
                               onClick={() => {
-                                setDb(s => ({
-                                  ...s,
-                                  transactions: s.transactions.filter(x => x.id !== t.id),
-                                  debts: t.debtId
-                                    ? s.debts.map(d =>
-                                        d.id === t.debtId
-                                          ? {
-                                              ...d,
-                                              remaining: Math.min(d.total, d.remaining + t.amount),
-                                              status: 'In Rientro',
-                                            }
-                                          : d
-                                      )
-                                    : s.debts,
-                                }));
+                                try {
+                                  runActions([
+                                    {
+                                      operation: 'delete',
+                                      collection: 'transactions',
+                                      id: t.id,
+                                      data: {},
+                                    },
+                                  ]);
+                                } catch (err) {
+                                  setNotice(err instanceof Error ? err.message : 'Impossibile eliminare il movimento');
+                                }
                               }}
                             >
                               <Trash2 size={14} />
@@ -1224,6 +1185,7 @@ function App() {
               setCategoryError('');
               setModal('debt');
             }}
+            onEditTransaction={t => openTransaction(t.type, undefined, undefined, t)}
             onActions={runActions}
             onChange={(next, label) => {
               next.aiUndo = [
@@ -1390,7 +1352,7 @@ function App() {
               setDb(latest => {
                 const existing = latest.bankStatements || [];
                 const filtered = existing.filter(s => s.account !== statement.account);
-                return {
+                return reconcileCreditCardDebts({
                   ...latest,
                   bankStatements: [...filtered, statement],
                   aiUndo: [
@@ -1402,7 +1364,7 @@ function App() {
                       snapshot: snapshot(latest),
                     },
                   ],
-                };
+                });
               });
               setNotice(`Valori aggiornati per ${statement.account}`);
             }}
@@ -1459,8 +1421,39 @@ function App() {
               setYear(y);
               setPeriod('Mese');
             }}
-            onAdd={(type, date) => openTransaction(type, undefined, undefined, undefined, date)}
+            onAdd={(type, date) => {
+              const incomeTag =
+                type === 'Income'
+                  ? db.tags.find(t => t.name.trim().toLowerCase() === 'income')
+                  : undefined;
+              openTransaction(type, incomeTag?.id, undefined, undefined, date);
+            }}
+            onEdit={t => openTransaction(t.type, undefined, undefined, t)}
             onNavigate={navigateView}
+          />
+        )}
+
+        {view === 'Note' && (
+          <NotesPage
+            notes={db.notes || []}
+            noteTags={db.noteTags || []}
+            onSave={(nextNotes, nextTags, label) => {
+              setDb(latest => ({
+                ...latest,
+                notes: nextNotes,
+                noteTags: nextTags,
+                aiUndo: [
+                  ...(latest.aiUndo || []).slice(-19),
+                  {
+                    id: uid(),
+                    at: new Date().toISOString(),
+                    labels: [label],
+                    snapshot: snapshot(latest),
+                  },
+                ],
+              }));
+              setNotice(label);
+            }}
           />
         )}
 
@@ -1482,7 +1475,7 @@ function App() {
           workspaceId={workspaceId}
           onClose={() => setBackupsOpen(false)}
           onRestore={data => {
-            setDb(data);
+            setDb(reconcileCreditCardDebts(reconcileSavingsTransactions(data)));
             setNotice('Backup ripristinato');
           }}
         />
@@ -1516,8 +1509,20 @@ function App() {
       )}
 
       {modal && modal !== 'transaction' && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <section className="modal card" onClick={e => e.stopPropagation()}>
+        <NativeModalDialog
+          className="modal-backdrop forma-native-dialog"
+          ariaLabel={
+            modal === 'debt'
+              ? editDebt
+                ? 'Modifica piano di rientro'
+                : 'Nuovo piano di rientro'
+              : editTag
+              ? 'Modifica categoria'
+              : 'Nuova categoria'
+          }
+          onClose={() => setModal(null)}
+        >
+          <section className="modal card">
             <div className="between">
               <h2>
                 {modal === 'debt'
@@ -1528,7 +1533,7 @@ function App() {
                   ? 'Modifica categoria'
                   : 'Nuova categoria'}
               </h2>
-              <button className="round" onClick={() => setModal(null)} aria-label="Chiudi">
+              <button type="button" className="round" onClick={() => setModal(null)} aria-label="Chiudi">
                 <X size={18} />
               </button>
             </div>
@@ -1553,6 +1558,7 @@ function App() {
                           installment: Number(f.get('installment')),
                           due: String(f.get('due')),
                           priority: f.get('priority'),
+                          category: f.get('category'),
                           status: remaining < total ? 'In Rientro' : 'Aperto',
                         },
                       },
@@ -1639,6 +1645,13 @@ function App() {
                       <option>Critica</option>
                     </select>
                   </label>
+                  <label>
+                    Categoria debito
+                    <select name="category" defaultValue={editDebt?.category || 'others'}>
+                      <option value="fixed">Fixed</option>
+                      <option value="others">Others</option>
+                    </select>
+                  </label>
                 </>
               ) : (
                 <>
@@ -1714,7 +1727,7 @@ function App() {
               </button>
             </form>
           </section>
-        </div>
+        </NativeModalDialog>
       )}
 
       {/* Unified Mobile Floating Liquid Glass Bottom Dock (Android App only) */}
@@ -1829,6 +1842,17 @@ function App() {
               >
                 <CalendarDays size={16} />
                 <span>Calendario</span>
+              </button>
+              <button
+                type="button"
+                className="forma-more-btn"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  navigateView('Note');
+                }}
+              >
+                <StickyNote size={16} />
+                <span>Note</span>
               </button>
               <button
                 type="button"

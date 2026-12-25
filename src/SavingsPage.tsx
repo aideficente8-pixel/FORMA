@@ -1,4 +1,5 @@
 import React, { useState, type FormEvent, useMemo } from 'react';
+import { NativeModalDialog } from './NativeModalDialog';
 import {
   PiggyBank,
   Plus,
@@ -20,7 +21,9 @@ import {
   planSavingsBalance,
   unassignedSavingsBalance,
   savingsOptions,
+  inferSavingsAccount,
 } from './savings';
+import { bankProviders } from './bankImport';
 import type { Database, FormaAction, SavingsEntry } from './types';
 
 const money = (n: number) =>
@@ -55,6 +58,13 @@ export default function Savings({
   const [addingType, setAddingType] = useState(false);
   const [newTypeName, setNewTypeName] = useState('');
   const [extraTypes, setExtraTypes] = useState<string[]>([]);
+  const [entryAccount, setEntryAccount] = useState('Barclays');
+
+  const accountChoices = useMemo(() => {
+    const configured = (db.bankStatements || []).map(s => s.account.trim()).filter(Boolean);
+    const defaults = ['Barclays', 'Cash', ...bankProviders.map(p => p.name)];
+    return Array.from(new Set([...defaults, ...configured]));
+  }, [db.bankStatements]);
 
   // Filtering states
   const [typeFilter, setTypeFilter] = useState<'All' | 'Deposit' | 'Withdrawal'>('All');
@@ -162,7 +172,7 @@ export default function Savings({
         list = list.filter(e => (e.planId || '').toLowerCase() === selectedPocket.toLowerCase());
       }
     }
-    return list.slice().sort((a, b) => b.date.localeCompare(a.date));
+    return list.toSorted((a, b) => b.date.localeCompare(a.date));
   }, [currentMonthEntries, typeFilter, selectedPocket]);
 
   function openModal(nextType: 'Deposit' | 'Withdrawal') {
@@ -170,6 +180,7 @@ export default function Savings({
     setType(nextType);
     setEntryDate(defaultDate);
     setRows([{ id: crypto.randomUUID(), amount: '', planId: selectedPocket || '', description: '' }]);
+    setEntryAccount(inferSavingsAccount({ planId: selectedPocket || undefined, description: '' }));
     setAddingType(false);
     setNewTypeName('');
     setError('');
@@ -177,9 +188,11 @@ export default function Savings({
   }
 
   function openEdit(entry: SavingsEntry) {
+    const linkedTx = db.transactions.find(tx => tx.id === entry.transactionId || tx.savingsId === entry.id);
     setEditing(entry);
     setType(entry.type);
     setEntryDate(entry.date);
+    setEntryAccount(linkedTx?.account || inferSavingsAccount(entry));
     setRows([
       {
         id: entry.id,
@@ -229,19 +242,20 @@ export default function Savings({
       const description =
         rawDesc.trim() || (optTitle ? optTitle : type === 'Deposit' ? 'Accantonamento' : 'Prelievo');
       const fundingSource = type === 'Deposit' ? (String(f.get('fundingSource') || '') as any) || undefined : undefined;
+      const account = String(f.get('account') || entryAccount || '').trim() || undefined;
       const isCustom = Boolean(planId && !savingsOptions(db).some(o => o.id === planId));
       if (editing && idx === 0) {
         return {
           operation: 'update',
           collection: 'savings',
           id: editing.id,
-          data: { type, planId, customType: isCustom, fundingSource, amount: amt, date, description },
+          data: { type, planId, customType: isCustom, fundingSource, account, amount: amt, date, description },
         };
       }
       return {
         operation: 'create',
         collection: 'savings',
-        data: { type, planId, customType: isCustom, fundingSource, amount: amt, date, description },
+        data: { type, planId, customType: isCustom, fundingSource, account, amount: amt, date, description },
       };
     });
     if (run(actions)) {
@@ -593,16 +607,15 @@ export default function Savings({
 
       {/* 5. Modal di Inserimento / Modifica Risparmio */}
       {show && (
-        <div className="modal-backdrop" onClick={() => { setShow(false); setEditing(null); }}>
-          <section
-            className="modal card savings-modal-window"
-            role="dialog"
-            aria-label={editing ? 'Modifica risparmio' : type === 'Deposit' ? 'Aggiungi risparmio' : 'Registra prelievo'}
-            onClick={e => e.stopPropagation()}
-          >
+        <NativeModalDialog
+          className="modal-backdrop forma-native-dialog"
+          ariaLabel={editing ? 'Modifica risparmio' : type === 'Deposit' ? 'Aggiungi risparmio' : 'Registra prelievo'}
+          onClose={() => { setShow(false); setEditing(null); }}
+        >
+          <section className="modal card savings-modal-window">
             <div className="between">
               <h2>{editing ? 'Modifica risparmio' : type === 'Deposit' ? 'Aggiungi risparmio' : 'Registra prelievo'}</h2>
-              <button aria-label="Chiudi risparmio" onClick={() => { setShow(false); setEditing(null); }}>
+              <button type="button" aria-label="Chiudi risparmio" onClick={() => { setShow(false); setEditing(null); }}>
                 ×
               </button>
             </div>
@@ -633,7 +646,13 @@ export default function Savings({
               {type === 'Deposit' && (
                 <label>
                   Fonte dell'entrata
-                  <select name="fundingSource" defaultValue={editing?.fundingSource || ''}>
+                  <select
+                    name="fundingSource"
+                    defaultValue={editing?.fundingSource || ''}
+                    onChange={e => {
+                      if (!editing && e.target.value === 'Tips') setEntryAccount('Cash');
+                    }}
+                  >
                     <option value="">Da classificare</option>
                     <option value="Salary">Salary</option>
                     <option value="Universal">Universal</option>
@@ -641,6 +660,21 @@ export default function Savings({
                   </select>
                 </label>
               )}
+
+              <label>
+                {type === 'Deposit' ? 'Conto di origine (Transazioni)' : 'Conto di destinazione (Transazioni)'}
+                <select
+                  name="account"
+                  value={entryAccount}
+                  onChange={e => setEntryAccount(e.target.value)}
+                >
+                  {Array.from(new Set([entryAccount, ...accountChoices])).filter(Boolean).map(acc => (
+                    <option key={acc} value={acc}>
+                      {acc}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               {rows.map((row, idx) => (
                 <div key={row.id} className="savings-row-inputs" style={rows.length > 1 ? { borderTop: '1px solid #ffffff14', paddingTop: 12, marginTop: 12 } : undefined}>
@@ -692,7 +726,12 @@ export default function Savings({
                       <button
                         type="button"
                         key={w.id}
-                        onClick={() => setRows(prev => prev.map((r, i) => (i === idx ? { ...r, planId: w.id } : r)))}
+                        onClick={() => {
+                          setRows(prev => prev.map((r, i) => (i === idx ? { ...r, planId: w.id } : r)));
+                          if (!editing && (w.id.toLowerCase().includes('cash') || w.id.toLowerCase().includes('contant'))) {
+                            setEntryAccount('Cash');
+                          }
+                        }}
                         style={row.planId === w.id ? { background: '#2563eb33', borderColor: '#3b82f6', color: '#60a5fa' } : undefined}
                       >
                         {w.title}
@@ -738,7 +777,7 @@ export default function Savings({
               </button>
             </form>
           </section>
-        </div>
+        </NativeModalDialog>
       )}
     </div>
   );

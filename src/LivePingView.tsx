@@ -597,6 +597,8 @@ export default function LivePingView({
                         onBlur={() => onSetCategoryBudget(env.tagId, Math.max(0, Number(budgetDrafts[env.tagId]) || 0))}
                         onKeyDown={e => {
                           if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (e.nativeEvent.isComposing) return;
                             onSetCategoryBudget(env.tagId, Math.max(0, Number(budgetDrafts[env.tagId]) || 0));
                           }
                         }}
@@ -1103,8 +1105,8 @@ export default function LivePingView({
               </div>
             ) : (
               <div className="lp-rule-list">
-                {[...rules]
-                  .sort((a, b) => b.priority - a.priority)
+                {rules
+                  .toSorted((a, b) => b.priority - a.priority)
                   .map(rule => {
                     const tag = db.tags.find(t => t.id === rule.categoryId);
                     return (

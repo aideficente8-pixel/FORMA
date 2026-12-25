@@ -2,12 +2,16 @@ import { useState, useMemo } from 'react';
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, Plus, PiggyBank, Wallet } from 'lucide-react';
 import AccountCards from './AccountCards';
 import MerchantMark from './MerchantMark';
-import { savingsBalance } from './savings';
-import { getAllAccountsWithBalances } from './accountUtils';
-import type { Database, Transaction, BankStatement } from './types';
+import OverviewNotesStrip from './OverviewNotesStrip';
+import { savingsBalance, savingsPeriod } from './savings';
+import { debtPeriod } from './debtLedger';
+import { countsInNetBalance, getAllAccountsWithBalances } from './accountUtils';
+import type { Database, Transaction, BankStatement, NoteItem, NoteTag } from './types';
+
+const round2 = (value: number) => Math.round(value * 100) / 100 || 0;
 
 const money = (value: number) =>
-  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(value);
+  new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(round2(value));
 
 const fmtShort = (n: number) => {
   const abs = Math.abs(n);
@@ -35,6 +39,7 @@ type Props = {
   month: number;
   year: number;
   period: string;
+  onSaveNotes?: (nextNotes: NoteItem[], nextTags: NoteTag[], label: string) => void;
   onNavigate: (view: string) => void;
   onEdit: (transaction: Transaction) => void;
   onAdd?: (type?: Transaction['type']) => void;
@@ -42,10 +47,14 @@ type Props = {
 
 function MonthlyBars({
   transactions,
+  bankStatements,
+  tags,
   year,
   activeMonth,
 }: {
   transactions: Transaction[];
+  bankStatements?: BankStatement[];
+  tags?: Database['tags'];
   year: number;
   activeMonth: number;
 }) {
@@ -53,7 +62,9 @@ function MonthlyBars({
     const prefix = `${year}-${String(index + 1).padStart(2, '0')}`;
     const rows = transactions.filter(row => row.date.startsWith(prefix));
     const amount = (type: string) =>
-      rows.filter(row => row.type === type).reduce((total, row) => total + row.amount, 0);
+      rows
+        .filter(row => countsInNetBalance(row, bankStatements, tags) && row.type === type)
+        .reduce((total, row) => total + row.amount, 0);
     const inc = amount('Income');
     const exp = amount('Expense');
     return { label, index, income: inc, expense: exp, net: inc - exp };
@@ -115,6 +126,7 @@ export default function GeneralOverview({
   month,
   year,
   period,
+  onSaveNotes,
   onNavigate,
   onEdit,
   onAdd,
@@ -123,17 +135,28 @@ export default function GeneralOverview({
   const key = period === 'Anno' ? String(year) : `${year}-${String(month + 1).padStart(2, '0')}`;
   const current = db.transactions.filter(row => row.date.startsWith(key));
   const total = (type: Transaction['type']) =>
-    current.filter(row => row.type === type).reduce((sum, row) => sum + row.amount, 0);
+    round2(
+      current
+        .filter(row => countsInNetBalance(row, db.bankStatements, db.tags) && row.type === type)
+        .reduce((sum, row) => sum + row.amount, 0)
+    );
   const income = total('Income');
   const expense = total('Expense');
-  const net = income - expense;
+  const net = round2(income - expense);
+  const netPct = income ? Math.round((net / income) * 1000) / 10 || 0 : 0;
 
-  const debtTotal = db.debts.reduce((sum, d) => sum + d.total, 0);
+  const periodMonth = period === 'Anno' ? undefined : month;
+  const periodShort = period === 'Anno' ? String(year) : months[month].toUpperCase();
+  const periodSavings = savingsPeriod(db, year, periodMonth);
+  const totalSavings = savingsBalance(db);
+
+  const periodDebt = debtPeriod(db, year, periodMonth);
+  const debtPeriodTotal = Math.round((periodDebt.paid + periodDebt.due) * 100) / 100;
+  const debtPeriodPct = debtPeriodTotal > 0 ? Math.round((periodDebt.paid / debtPeriodTotal) * 100) : 0;
   const remaining = db.debts.reduce((sum, debt) => sum + debt.remaining, 0);
-  const debtPaidPct = debtTotal > 0 ? Math.round(((debtTotal - remaining) / debtTotal) * 100) : 0;
 
   const groups = new Map<string, { name: string; color: string; amount: number }>();
-  for (const row of current.filter(row => row.type === 'Expense')) {
+  for (const row of current.filter(row => countsInNetBalance(row, db.bankStatements, db.tags) && row.type === 'Expense')) {
     const tag = db.tags.find(tag => row.tags.includes(tag.id));
     const id = tag?.id || 'none';
     const group = groups.get(id) || {
@@ -147,12 +170,15 @@ export default function GeneralOverview({
   const categories = [...groups.values()].sort((a, b) => b.amount - a.amount);
   const recent = current
     .filter(row => filter === 'All' || row.type === filter)
-    .slice()
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .toSorted((a, b) => b.date.localeCompare(a.date));
 
   const monthlyNet = months.map((_, index) =>
     db.transactions
-      .filter(row => row.date.startsWith(`${year}-${String(index + 1).padStart(2, '0')}`))
+      .filter(
+        row =>
+          countsInNetBalance(row, db.bankStatements, db.tags) &&
+          row.date.startsWith(`${year}-${String(index + 1).padStart(2, '0')}`)
+      )
       .reduce((sum, row) => sum + (row.type === 'Income' ? row.amount : -row.amount), 0)
   );
   const sparkMax = Math.max(1, ...monthlyNet.map(Math.abs));
@@ -191,7 +217,18 @@ export default function GeneralOverview({
   }
 
   return (
-    <div className="fin-overview ov-velvet">
+    <div className="ov-general-shell">
+      {onSaveNotes && (
+        <OverviewNotesStrip
+          notes={db.notes || []}
+          noteTags={db.noteTags || []}
+          onSave={onSaveNotes}
+          month={month}
+          year={year}
+          period={period}
+        />
+      )}
+      <div className="fin-overview ov-velvet">
       {/* Column 1: Saldo Netto Hero + Andamento Mensile + Risparmi/DEBs */}
       <div className="fin-column fin-main-column">
         <section className="fin-panel fin-hero ov-hero-velvet">
@@ -199,7 +236,7 @@ export default function GeneralOverview({
             <h2>SALDO NETTO · {period === 'Anno' ? year : `${months[month].toUpperCase()} ${year}`}</h2>
             <div className="ov-hero-head-right">
               <span className="ov-kpi-pill">
-                {income ? `${((net / income) * 100).toFixed(1)}% netto` : '0% netto'}
+                {income ? `${netPct.toFixed(1)}% netto` : '0% netto'}
               </span>
               {link('Year Overview', 'Apri analisi del saldo')}
             </div>
@@ -232,30 +269,47 @@ export default function GeneralOverview({
             <h2>Andamento mensile · {year}</h2>
             {link('Year Overview', 'Apri analisi annuale')}
           </div>
-          <MonthlyBars transactions={db.transactions} year={year} activeMonth={month} />
+          <MonthlyBars
+            transactions={db.transactions}
+            bankStatements={db.bankStatements}
+            tags={db.tags}
+            year={year}
+            activeMonth={month}
+          />
         </section>
 
         <div className="fin-bottom-pair">
           <button type="button" className="fin-panel fin-saving ov-saving-velvet" onClick={() => onNavigate('Risparmi')}>
             <span>
-              <PiggyBank size={14} /> RISPARMI
+              <PiggyBank size={14} /> RISPARMI · {periodShort}
             </span>
-            <strong>{money(savingsBalance(db))}</strong>
+            <strong>
+              {periodSavings.net < 0 ? '−' : ''}
+              {money(Math.abs(periodSavings.net))}
+            </strong>
             <small>
-              Totale accumulato <ChevronRight size={12} />
+              {periodSavings.count > 0
+                ? `${periodSavings.count} ${periodSavings.count === 1 ? 'movimento' : 'movimenti'} · Tot. ${money(totalSavings)}`
+                : `Nessun movimento · Tot. ${money(totalSavings)}`}{' '}
+              <ChevronRight size={12} />
             </small>
           </button>
 
           <button type="button" className="fin-panel fin-debt ov-debt-velvet" onClick={() => onNavigate('DEBS Manager')}>
             <span className="ov-debt-top">
               <span>
-                <Wallet size={14} /> DEBS · RESIDUO
+                <Wallet size={14} /> DEBS · {periodShort}
               </span>
-              <em className="ov-debt-pct">{debtPaidPct}%</em>
+              <em className="ov-debt-pct">{debtPeriodPct}%</em>
             </span>
-            <strong>{money(remaining)}</strong>
+            <strong>{money(debtPeriodTotal)}</strong>
             <small>
-              {db.debts.filter(debt => debt.remaining > 0).length} piani attivi <ChevronRight size={12} />
+              {debtPeriodTotal === 0
+                ? `Nessuna rata · Residuo ${money(remaining)}`
+                : periodDebt.due > 0
+                ? `${money(periodDebt.paid)} pagati · ${money(periodDebt.due)} da pagare`
+                : `Tutte saldate · Residuo ${money(remaining)}`}{' '}
+              <ChevronRight size={12} />
             </small>
           </button>
         </div>
@@ -279,14 +333,16 @@ export default function GeneralOverview({
                 {type === 'Income' ? '+' : ''}
                 {money(type === 'Income' ? income : expense)}
               </strong>
-              <small>{current.filter(row => row.type === type).length} movimenti nel periodo</small>
+              <small>
+                {current.filter(row => countsInNetBalance(row, db.bankStatements, db.tags) && row.type === type).length}{' '}
+                movimenti nel periodo
+              </small>
             </button>
           ))}
         </div>
 
         <section className="fin-panel fin-distribution">
           <div className="fin-panel-heading">
-            <h2>Distribuzione spese</h2>
             {link('Monthly IN/OUT', 'Apri categorie di spesa')}
           </div>
           <div className="fin-gauge">
@@ -412,6 +468,7 @@ export default function GeneralOverview({
                       · {row.account}
                     </small>
                     <span className="transaction-tags">
+                      {row.isGift && <span className="tx-gift-badge">Regalo</span>}
                       {row.tags.map(id => {
                         const tag = db.tags.find(x => x.id === id);
                         const c = tag ? readableColor(tag.color) : '#94a3b8';
@@ -443,6 +500,7 @@ export default function GeneralOverview({
             )}
           </div>
         </section>
+      </div>
       </div>
     </div>
   );

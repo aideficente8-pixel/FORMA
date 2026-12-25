@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Pencil,
@@ -13,6 +14,10 @@ import {
 } from 'lucide-react';
 import type { Database, Tag, Transaction, FormaAction } from './types';
 import { debtPeriod } from './debtLedger';
+import { isSavingsTag, savingsLedger, savingsOptions } from './savings';
+import { incomeSources, validateFunding } from './incomeSources';
+import { defaultAccounts } from './accountUtils';
+import type { IncomeSource } from './types';
 
 const money = (n: number) =>
   new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(n);
@@ -53,6 +58,38 @@ export default function Categories({
   const [addingSub, setAddingSub] = useState<boolean>(false);
   const [subName, setSubName] = useState<string>('');
   const [showAddBillForm, setShowAddBillForm] = useState<boolean>(false);
+  const [editingBill, setEditingBill] = useState<{
+    id: string;
+    debtId: string;
+    description: string;
+    amount: number;
+    date: string;
+    sourceId?: string;
+  } | null>(null);
+  const [payingBill, setPayingBill] = useState<{ id: string; debtId: string; description: string; amount: number } | null>(null);
+  const [paymentFunding, setPaymentFunding] = useState<Partial<Record<IncomeSource, number>>>({});
+  const [paymentAccount, setPaymentAccount] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const paymentAccounts = [...new Set([...defaultAccounts.map(a => a.name), ...(db.bankStatements || []).map(s => s.account.trim()).filter(Boolean)])];
+
+  function payBill(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!payingBill) return;
+    try {
+      if (!paymentAccounts.includes(paymentAccount)) throw Error('Scegli il conto da cui hai pagato');
+      const funding = validateFunding(paymentFunding, payingBill.amount);
+      if (Math.round(Object.values(funding).reduce((sum, value) => sum + (value || 0), 0) * 100) !== Math.round(payingBill.amount * 100)) {
+        throw Error('Assegna l’intero importo prima di pagare');
+      }
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      onAction([{ operation: 'pay_debt', id: payingBill.debtId, data: { scheduleId: payingBill.id, amount: payingBill.amount, date: today, account: paymentAccount, funding } }]);
+      setPayingBill(null);
+      setPaymentAccount('');
+      setPaymentError('');
+    } catch (e) {
+      setPaymentError(e instanceof Error ? e.message : 'Pagamento non riuscito');
+    }
+  }
 
   const run = (a: FormaAction[]) => {
     try {
@@ -104,7 +141,7 @@ export default function Categories({
   const billsData = useMemo(() => {
     if (!installments || !debtCategoryId || !debtSelection) return null;
     const allDebtTx = transactions.filter(x => matches(x, debtCategoryId));
-    const rows = installments.scheduleRows.slice().sort((a, b) => a.date.localeCompare(b.date));
+    const rows = installments.scheduleRows.toSorted((a, b) => a.date.localeCompare(b.date));
     const otherBills = allDebtTx.filter(
       x => x.type === 'Expense' && !rows.some(row => row.payment?.id === x.id)
     );
@@ -160,6 +197,12 @@ export default function Categories({
     };
   }, [installments, debtCategoryId, debtSelection, transactions, db.debts, debtTag]);
 
+  const savingsEntriesList = useMemo(() => savingsLedger(db), [db]);
+  const savingsOptionTitles = useMemo(
+    () => new Map(savingsOptions(db).map(o => [o.id, o.title])),
+    [db]
+  );
+
   // Build regular categories list with computed totals
   const categoryItems = useMemo(() => {
     const rawList: Tag[] = [
@@ -180,28 +223,46 @@ export default function Categories({
       .map(t => {
         const all = transactions.filter(x => matches(x, t.id));
         const isIncomeCategory = t.name.trim().toLowerCase() === 'income';
-        const total = all
-          .filter(x => (isIncomeCategory ? x.type === 'Income' : x.type === 'Expense'))
-          .reduce((s, x) => s + x.amount, 0);
-        return { tag: t, all, isIncomeCategory, total };
+        const isSavingsCategory = isSavingsTag(t);
+        const total = isSavingsCategory
+          ? mode === 'Income'
+            ? all.filter(x => x.type === 'Income').reduce((s, x) => s + x.amount, 0)
+            : mode === 'Expense'
+            ? all.filter(x => x.type === 'Expense').reduce((s, x) => s + x.amount, 0)
+            : all.reduce((s, x) => s + (x.type === 'Expense' ? x.amount : -x.amount), 0)
+          : all
+              .filter(x => !x.isGift && (isIncomeCategory ? x.type === 'Income' : x.type === 'Expense'))
+              .reduce((s, x) => s + x.amount, 0);
+        return { tag: t, all, isIncomeCategory, isSavingsCategory, total };
       });
   }, [baseCategories, debtCategoryId, transactions, mode, db.transactions]);
 
-  const activeCategories = useMemo(
-    () =>
-      categoryItems
-        .filter(c => c.all.length > 0)
-        .sort((a, b) => {
-          if (a.isIncomeCategory && !b.isIncomeCategory) return -1;
-          if (!a.isIncomeCategory && b.isIncomeCategory) return 1;
-          return b.total - a.total;
-        }),
+  const incomeCategoryItem = useMemo(
+    () => categoryItems.find(c => c.isIncomeCategory),
     [categoryItems]
   );
 
-  const emptyCategories = useMemo(
-    () => categoryItems.filter(c => c.all.length === 0),
+  const savingsCategoryItem = useMemo(
+    () => categoryItems.find(c => c.isSavingsCategory),
     [categoryItems]
+  );
+
+  const regularCategoryItems = useMemo(
+    () => categoryItems.filter(c => !c.isIncomeCategory && !c.isSavingsCategory),
+    [categoryItems]
+  );
+
+  const activeCategories = useMemo(
+    () =>
+      regularCategoryItems
+        .filter(c => c.all.length > 0)
+        .sort((a, b) => b.total - a.total),
+    [regularCategoryItems]
+  );
+
+  const emptyCategories = useMemo(
+    () => regularCategoryItems.filter(c => c.all.length === 0),
+    [regularCategoryItems]
   );
 
   // Pick a smart initial / fallback selection whenever the available list changes
@@ -212,7 +273,11 @@ export default function Categories({
 
     if (selectedId && validIds.has(selectedId)) return;
 
-    if (billsData && debtCategoryId && (billsData.pendingCount > 0 || activeCategories.length === 0)) {
+    if (incomeCategoryItem) {
+      setSelectedId(incomeCategoryItem.tag.id);
+    } else if (savingsCategoryItem) {
+      setSelectedId(savingsCategoryItem.tag.id);
+    } else if (billsData && debtCategoryId && (billsData.pendingCount > 0 || activeCategories.length === 0)) {
       setSelectedId(debtCategoryId);
     } else if (activeCategories.length > 0) {
       setSelectedId(activeCategories[0].tag.id);
@@ -221,13 +286,40 @@ export default function Categories({
     } else if (emptyCategories.length > 0) {
       setSelectedId(emptyCategories[0].tag.id);
     }
-  }, [selectedId, billsData, debtCategoryId, activeCategories, emptyCategories, categoryItems]);
+  }, [selectedId, billsData, debtCategoryId, incomeCategoryItem, savingsCategoryItem, activeCategories, emptyCategories, categoryItems]);
 
   function handleSelectCategory(id: string) {
     setSelectedId(id);
     setSelectedSub('');
     setAddingSub(false);
     setShowAddBillForm(false);
+    setEditingBill(null);
+  }
+
+  function saveEditedBill(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingBill) return;
+    const fields = new FormData(event.currentTarget);
+    try {
+      onAction([
+        {
+          operation: 'update',
+          collection: 'scheduledPayments',
+          id: editingBill.id,
+          data: {
+            debtId: String(fields.get('debt')),
+            description: String(fields.get('description')),
+            amount: Number(fields.get('amount')),
+            date: String(fields.get('date')),
+            sourceId: editingBill.sourceId,
+          },
+        },
+      ]);
+      setError('');
+      setEditingBill(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Scadenza non aggiornata');
+    }
   }
 
   function addBill(event: FormEvent<HTMLFormElement>) {
@@ -257,7 +349,7 @@ export default function Categories({
 
   function renderSymbol(t: Tag, size = 16) {
     if (t.image?.startsWith('data:') || t.image?.startsWith('http')) {
-      return <img src={t.image} alt="" className="md-sym-img" />;
+      return <img src={t.image} alt="" className="md-sym-img" loading="lazy" decoding="async" />;
     }
     if (t.image) {
       return <span className="md-sym-emoji" aria-hidden="true">{t.image}</span>;
@@ -267,7 +359,11 @@ export default function Categories({
 
   const isViewingBills = Boolean(billsData && debtCategoryId && selectedId === debtCategoryId);
   const selectedCategoryItem = !isViewingBills
-    ? categoryItems.find(c => c.tag.id === selectedId) || activeCategories[0] || emptyCategories[0]
+    ? categoryItems.find(c => c.tag.id === selectedId) ||
+      incomeCategoryItem ||
+      savingsCategoryItem ||
+      activeCategories[0] ||
+      emptyCategories[0]
     : undefined;
 
   const filteredBills = useMemo(() => {
@@ -282,7 +378,7 @@ export default function Categories({
     const list = selectedSub
       ? selectedCategoryItem.all.filter(x => x.subcategoryId === selectedSub)
       : selectedCategoryItem.all;
-    return list.slice().sort((a, b) => b.date.localeCompare(a.date));
+    return list.toSorted((a, b) => b.date.localeCompare(a.date));
   }, [selectedCategoryItem, selectedSub]);
 
   return (
@@ -294,21 +390,88 @@ export default function Categories({
       )}
 
       <div className="md-workspace">
-        {/* LEFT SIDEBAR: Categories Navigation */}
-        <div className="card md-sidebar" role="navigation" aria-label="Elenco categorie">
-          <div className="md-sidebar-head">
-            <span>Categorie</span>
-            <button
-              type="button"
-              className="md-sidebar-add-btn"
-              onClick={() => onCategory(undefined)}
-              title="Crea nuova categoria"
-            >
-              <Plus size={12} /> Nuova
-            </button>
-          </div>
+        {/* LEFT SIDEBAR: Stacked Cards (1. INCOME, 2. RISPARMI, 3. Scadenze & Categorie) */}
+        <div className="md-sidebar-stack" role="navigation" aria-label="Elenco categorie">
+          {/* Card 1: INCOME */}
+          {incomeCategoryItem && (() => {
+            const t = incomeCategoryItem.tag;
+            const isSelected = selectedId === t.id;
+            return (
+              <button
+                type="button"
+                className={`md-standalone-card is-income ${isSelected ? 'active' : ''}`}
+                onClick={() => handleSelectCategory(t.id)}
+              >
+                <div className="md-cat-left">
+                  <div
+                    className="md-cat-ico"
+                    style={{ background: `${t.color}22`, color: t.color }}
+                  >
+                    {renderSymbol(t, 16)}
+                  </div>
+                  <div className="md-cat-meta">
+                    <b>{t.name}</b>
+                    <small>
+                      {incomeCategoryItem.all.length}{' '}
+                      {incomeCategoryItem.all.length === 1 ? 'movimento' : 'movimenti'}
+                    </small>
+                  </div>
+                </div>
+                <span className="md-cat-amt green">
+                  +{money(incomeCategoryItem.total)}
+                </span>
+              </button>
+            );
+          })()}
 
-          <div className="md-sidebar-list">
+          {/* Card 2: RISPARMI */}
+          {savingsCategoryItem && (() => {
+            const t = savingsCategoryItem.tag;
+            const isSelected = selectedId === t.id;
+            return (
+              <button
+                type="button"
+                className={`md-standalone-card is-savings ${isSelected ? 'active' : ''}`}
+                onClick={() => handleSelectCategory(t.id)}
+              >
+                <div className="md-cat-left">
+                  <div
+                    className="md-cat-ico"
+                    style={{ background: `${t.color}22`, color: t.color }}
+                  >
+                    {renderSymbol(t, 16)}
+                  </div>
+                  <div className="md-cat-meta">
+                    <b>{t.name}</b>
+                    <small>
+                      {savingsCategoryItem.all.length}{' '}
+                      {savingsCategoryItem.all.length === 1 ? 'movimento' : 'movimenti'}
+                    </small>
+                  </div>
+                </div>
+                <span className="md-cat-amt savings">
+                  {savingsCategoryItem.total < 0 ? '−' : ''}
+                  {money(Math.abs(savingsCategoryItem.total))}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* Card 3: Scadenze & Fisse + tutte le altre categorie */}
+          <div className="card md-sidebar">
+            <div className="md-sidebar-head">
+              <span>Categorie</span>
+              <button
+                type="button"
+                className="md-sidebar-add-btn"
+                onClick={() => onCategory(undefined)}
+                title="Crea nuova categoria"
+              >
+                <Plus size={12} /> Nuova
+              </button>
+            </div>
+
+            <div className="md-sidebar-list">
             {/* Fixed Bills & Scheduled Payments row */}
             {billsData && debtCategoryId && (
               <button
@@ -416,6 +579,7 @@ export default function Categories({
                 )}
               </div>
             )}
+            </div>
           </div>
         </div>
 
@@ -423,7 +587,7 @@ export default function Categories({
         <section className="card md-detail">
           {isViewingBills && billsData && debtSelection ? (
             <>
-              <header className="md-detail-header">
+              <header className="md-detail-header md-bills-header">
                 <div className="md-detail-title">
                   <div className="md-detail-ico bills">
                     <CalendarDays size={20} />
@@ -519,6 +683,54 @@ export default function Categories({
                 </form>
               )}
 
+              {/* Inline Edit Scheduled Payment Form */}
+              {editingBill && (
+                <form key={editingBill.id} className="md-bill-form" onSubmit={saveEditedBill}>
+                  <input
+                    name="description"
+                    aria-label="Descrizione rata"
+                    placeholder="Descrizione rata"
+                    defaultValue={editingBill.description}
+                    required
+                    maxLength={200}
+                  />
+                  <input
+                    name="amount"
+                    aria-label="Importo rata in sterline"
+                    placeholder="Importo (£)"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    defaultValue={editingBill.amount}
+                    required
+                  />
+                  <select name="debt" aria-label="Debito collegato" defaultValue={editingBill.debtId} required>
+                    {db.debts.map(debt => (
+                      <option key={debt.id} value={debt.id}>
+                        {debt.title}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    name="date"
+                    aria-label="Scadenza"
+                    type="date"
+                    defaultValue={editingBill.date}
+                    required
+                  />
+                  <button className="primary md-btn-sm" type="submit">
+                    <Check size={14} /> Salva
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary md-btn-sm"
+                    onClick={() => setEditingBill(null)}
+                  >
+                    Annulla
+                  </button>
+                </form>
+              )}
+
               {/* Status Filter Pills */}
               <div className="md-sub-chips">
                 <button
@@ -550,7 +762,7 @@ export default function Categories({
                   filteredBills.map(item => (
                     <div
                       key={item.key}
-                      className={`md-tx-row ${item.isPaid ? '' : 'is-pending'}`}
+                      className={`md-tx-row ${item.isPaid ? '' : 'is-pending'} ${item.debtId && (db.debts.find(d => d.id === item.debtId)?.category || 'others') === 'others' ? 'debt-others' : ''}`}
                     >
                       <div className="md-tx-left">
                         <span className="md-date-pill">{formatDatePill(item.date)}</span>
@@ -593,28 +805,38 @@ export default function Categories({
                                     ]);
                                   }
                                 } else {
-                                  const date = window.prompt(
-                                    `Data del pagamento di ${money(item.amount)} (AAAA-MM-GG)`,
-                                    item.date
-                                  );
-                                  if (date !== null) {
-                                    run([
-                                      {
-                                        operation: 'pay_debt',
-                                        id: item.debtId!,
-                                        data: {
-                                          scheduleId: item.id,
-                                          amount: item.amount,
-                                          date,
-                                        },
-                                      },
-                                    ]);
-                                  }
+                                  setPaymentFunding({});
+                                  setPaymentAccount('');
+                                  setPaymentError('');
+                                  setPayingBill({ id: item.id, debtId: item.debtId!, description: item.debtTitle ? `${item.debtTitle} · ${item.description}` : item.description, amount: item.amount });
                                 }
                               }}
                             >
                               {item.isPaid ? <Check size={12} /> : <Clock size={12} />}
                               <span>{item.isPaid ? 'Saldata' : 'Paga ora'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="md-icon-btn"
+                              title={item.isPaid ? 'Modifica pagamento' : 'Modifica scadenza'}
+                              aria-label={item.isPaid ? `Modifica pagamento ${item.description}` : `Modifica scadenza ${item.description}`}
+                              onClick={() => {
+                                if (item.isPaid && item.scheduledRow?.payment) {
+                                  onEdit(item.scheduledRow.payment);
+                                } else if (item.debtId) {
+                                  setShowAddBillForm(false);
+                                  setEditingBill({
+                                    id: item.id,
+                                    debtId: item.debtId,
+                                    description: item.description,
+                                    amount: item.amount,
+                                    date: item.date,
+                                    sourceId: item.scheduledRow?.sourceId,
+                                  });
+                                }
+                              }}
+                            >
+                              <Pencil size={13} />
                             </button>
                             <button
                               type="button"
@@ -920,6 +1142,12 @@ export default function Categories({
                       filteredTx.map(x => {
                         const subLabel = t.subcategories?.find(s => s.id === x.subcategoryId)?.name;
                         const displayTitle = x.description.trim() || subLabel || t.name;
+                        const linkedSaving = x.savingsId
+                          ? savingsEntriesList.find(e => e.id === x.savingsId || e.transactionId === x.id)
+                          : undefined;
+                        const pocketLabel = linkedSaving?.planId
+                          ? savingsOptionTitles.get(linkedSaving.planId) || linkedSaving.planId
+                          : undefined;
                         const fundingKeys = Object.entries(x.funding || {})
                           .filter(([, v]) => Number(v) > 0)
                           .map(([k]) => k);
@@ -931,8 +1159,12 @@ export default function Categories({
                               <div className="md-tx-info">
                                 <b>{displayTitle}</b>
                                 <small>
+                                  {x.isGift && <span className="tx-gift-badge">Regalo</span>}
                                   {subLabel && x.description.trim() && (
                                     <span className="md-tag-pill">{subLabel}</span>
+                                  )}
+                                  {pocketLabel && (
+                                    <span className="md-tag-pill">{pocketLabel}</span>
                                   )}
                                   <span>{x.account}</span>
                                   {fundingKeys.map(fk => (
@@ -1024,6 +1256,35 @@ export default function Categories({
       <p className="note" style={{ marginTop: 10 }}>
         I movimenti già associati a più categorie restano visibili in ciascuna. I totali generali li contano una sola volta.
       </p>
+      {payingBill && createPortal(
+        <div className="modal-backdrop" onClick={() => setPayingBill(null)}>
+          <section role="dialog" aria-modal="true" aria-label="Scegli entrata per pagare la rata" className="modal card" onClick={e => e.stopPropagation()}>
+            <div className="between">
+              <h2>Da quale entrata?</h2>
+              <button type="button" aria-label="Chiudi" onClick={() => setPayingBill(null)}><X size={19} /></button>
+            </div>
+            <p>{payingBill.description} · <b>{money(payingBill.amount)}</b></p>
+            <form onSubmit={payBill}>
+              <label>Pagata da · conto o carta
+                <select value={paymentAccount} onChange={e => setPaymentAccount(e.target.value)} required aria-label="Conto usato per il pagamento">
+                  <option value="" disabled>Seleziona conto o carta</option>
+                  {paymentAccounts.map(account => <option key={account} value={account}>{account}</option>)}
+                </select>
+              </label>
+              <div className="allocation-presets">
+                {incomeSources.map(source => <button type="button" key={source} onClick={() => setPaymentFunding({ [source]: payingBill.amount })}>Tutto da {source}</button>)}
+              </div>
+              {incomeSources.map(source => <label key={source}>{source} (£)
+                <input type="number" min="0" step="0.01" aria-label={`Quota ${source}`} value={paymentFunding[source] ?? ''}
+                  onChange={e => setPaymentFunding({ ...paymentFunding, [source]: e.target.value === '' ? 0 : Number(e.target.value) })} />
+              </label>)}
+              <p>Da assegnare: {money(Math.max(0, payingBill.amount - incomeSources.reduce((sum, source) => sum + (paymentFunding[source] || 0), 0)))}</p>
+              {paymentError && <p role="alert" className="allocation-error">{paymentError}</p>}
+              <button type="submit" className="primary submit"><Check size={16} /> Paga</button>
+            </form>
+          </section>
+        </div>, document.body
+      )}
     </div>
   );
 }

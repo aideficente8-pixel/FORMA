@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { NativeModalDialog } from './NativeModalDialog';
 import {
   Plus,
   Check,
@@ -13,10 +14,19 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronUp,
+  Repeat,
 } from 'lucide-react';
-import { debtPeriod, importDebtLedger, ledgerRows } from './debtLedger';
+import {
+  addRecurrenceStep,
+  debtPeriod,
+  generateRecurringSchedule,
+  importDebtLedger,
+  ledgerRows,
+  type RecurrenceFrequency,
+} from './debtLedger';
 import { isAndroidNative } from './nativePingBridge';
-import type { Database, Debt, FormaAction, ScheduledPayment } from './types';
+import { defaultAccounts } from './accountUtils';
+import type { Database, Debt, FormaAction, ScheduledPayment, Transaction } from './types';
 
 const money = (n: number) =>
   new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }).format(n);
@@ -29,6 +39,7 @@ export default function DebtManager({
   wholeYear,
   onAdd,
   onEdit,
+  onEditTransaction,
   onActions,
   onChange,
   onUndo,
@@ -39,6 +50,7 @@ export default function DebtManager({
   wholeYear: boolean;
   onAdd: () => void;
   onEdit: (debt: Debt) => void;
+  onEditTransaction?: (t: Transaction) => void;
   onActions: (a: FormaAction[]) => unknown;
   onChange: (db: Database, label: string) => void;
   onUndo: () => void;
@@ -54,9 +66,87 @@ export default function DebtManager({
     plan?: boolean;
   } | null>(null);
   const [preview, setPreview] = useState<ReturnType<typeof importDebtLedger> | null>(null);
+  const [editingScheduled, setEditingScheduled] = useState<{
+    debt: Debt;
+    scheduled: ScheduledPayment;
+  } | null>(null);
   const [expandedDebtId, setExpandedDebtId] = useState<string | null>(null);
+  const paymentAccounts = [...new Set([...defaultAccounts.map(a => a.name), ...(db.bankStatements || []).map(s => s.account.trim()).filter(Boolean)])];
+
+  function saveEditedScheduled(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingScheduled) return;
+    const fields = new FormData(event.currentTarget);
+    run(() => {
+      onActions([
+        {
+          operation: 'update',
+          collection: 'scheduledPayments',
+          id: editingScheduled.scheduled.id,
+          data: {
+            debtId: editingScheduled.scheduled.debtId,
+            description: String(fields.get('description') || editingScheduled.scheduled.description),
+            amount: Number(fields.get('amount')),
+            date: String(fields.get('date')),
+            sourceId: editingScheduled.scheduled.sourceId,
+          },
+        },
+      ]);
+      setEditingScheduled(null);
+    });
+  }
   const [showGlobalLedger, setShowGlobalLedger] = useState(false);
   const [debtStatusFilter, setDebtStatusFilter] = useState<'all' | 'active' | 'completed'>('all');
+  const [debtCategoryFilter, setDebtCategoryFilter] = useState<'all' | 'fixed' | 'others'>('all');
+
+  // Pianifica rata (single or recurring) state
+  const [planAmount, setPlanAmount] = useState('');
+  const [planDate, setPlanDate] = useState('');
+  const [planDesc, setPlanDesc] = useState('Rata mensile');
+  const [planRecurring, setPlanRecurring] = useState(false);
+  const [planFrequency, setPlanFrequency] = useState<RecurrenceFrequency>('monthly');
+  const [planEndDate, setPlanEndDate] = useState('');
+  const [planCapRemaining, setPlanCapRemaining] = useState(true);
+
+  function computeSmartEndDate(start: string, amt: number, remaining: number, freq: RecurrenceFrequency): string {
+    const est = amt > 0 ? Math.max(1, Math.min(120, Math.ceil(remaining / amt))) : 12;
+    return addRecurrenceStep(start, Math.max(0, est - 1), freq);
+  }
+
+  function openPlanModal(debt: Debt) {
+    const start = `${year}-${String(month + 1).padStart(2, '0')}-15`;
+    const defaultAmt = Math.min(debt.installment, debt.remaining) || 0;
+    setError('');
+    setPlanAmount(defaultAmt > 0 ? String(defaultAmt) : '');
+    setPlanDate(start);
+    setPlanDesc('Rata mensile');
+    setPlanRecurring(false);
+    setPlanFrequency('monthly');
+    setPlanEndDate(computeSmartEndDate(start, defaultAmt, debt.remaining, 'monthly'));
+    setPlanCapRemaining(true);
+    setForm({ debt, plan: true });
+  }
+
+  const recurringPreview = useMemo(() => {
+    if (!form?.plan || !planRecurring) return null;
+    const amt = Number(planAmount);
+    if (!Number.isFinite(amt) || amt <= 0 || !planDate || !planEndDate) return null;
+    try {
+      const items = generateRecurringSchedule({
+        debtId: form.debt.id,
+        amount: amt,
+        startDate: planDate,
+        endDate: planEndDate,
+        frequency: planFrequency,
+        description: planDesc || 'Rata mensile',
+        maxTotal: planCapRemaining ? form.debt.remaining : undefined,
+      });
+      const total = Math.round(items.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+      return { ok: true as const, items, total };
+    } catch (e) {
+      return { ok: false as const, message: e instanceof Error ? e.message : 'Controlla le date' };
+    }
+  }, [form, planRecurring, planAmount, planDate, planEndDate, planFrequency, planDesc, planCapRemaining]);
 
   const installments = debtPeriod(db, year, wholeYear ? undefined : month);
   const rows = ledgerRows(db);
@@ -90,20 +180,41 @@ export default function DebtManager({
     const amount = Number(f.get('amount'));
     const date = String(f.get('date'));
     const description = String(f.get('description') || 'Rata');
+    const account = String(f.get('account') || '').trim();
     run(() => {
       if (!Number.isFinite(amount) || amount <= 0 || amount > form.debt.remaining)
         throw Error('Importo non valido o superiore al residuo');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw Error('Data non valida');
       if (form.plan) {
-        const p = {
-          id: crypto.randomUUID(),
-          debtId: form.debt.id,
-          date,
-          amount,
-          description,
-        };
-        onActions([{ operation: 'create', collection: 'scheduledPayments', data: p }]);
+        if (planRecurring) {
+          const items = generateRecurringSchedule({
+            debtId: form.debt.id,
+            amount,
+            startDate: date,
+            endDate: planEndDate,
+            frequency: planFrequency,
+            description,
+            maxTotal: planCapRemaining ? form.debt.remaining : undefined,
+          });
+          onActions(
+            items.map(item => ({
+              operation: 'create' as const,
+              collection: 'scheduledPayments' as const,
+              data: { id: crypto.randomUUID(), ...item },
+            }))
+          );
+        } else {
+          const p = {
+            id: crypto.randomUUID(),
+            debtId: form.debt.id,
+            date,
+            amount,
+            description,
+          };
+          onActions([{ operation: 'create', collection: 'scheduledPayments', data: p }]);
+        }
       } else {
+        if (!paymentAccounts.includes(account)) throw Error('Scegli il conto da cui hai pagato');
         onActions([
           {
             operation: 'pay_debt',
@@ -111,6 +222,7 @@ export default function DebtManager({
             data: {
               amount,
               date,
+              account,
               scheduleId:
                 form.scheduled?.id || (form.scheduleId === 'none' ? null : form.scheduleId || undefined),
             },
@@ -151,51 +263,22 @@ export default function DebtManager({
     return text.slice(0, 2).toUpperCase();
   };
 
-  const initialDebtTotal = db.debts.reduce((s, d) => s + d.total, 0);
-  const paidDebtTotal = rows.filter(r => r.paid).reduce((s, r) => s + r.amount, 0);
-  const remainingDebtTotal = db.debts.reduce((s, d) => s + d.remaining, 0);
-  const plannedDebtTotal = rows.filter(r => !r.paid).reduce((s, r) => s + r.amount, 0);
-  const paidRowsCount = rows.filter(r => r.paid).length;
-  const plannedRowsCount = rows.filter(r => !r.paid).length;
+  const categoryDebts = db.debts.filter(d => debtCategoryFilter === 'all' || (d.category || 'others') === debtCategoryFilter);
+  const displayedDebts = categoryDebts.filter(d => debtStatusFilter === 'all' || (debtStatusFilter === 'active' ? d.remaining > 0 : d.remaining <= 0));
+  const displayedIds = new Set(displayedDebts.map(d => d.id));
+  const displayedRows = rows.filter(r => displayedIds.has(r.debtId));
+  const initialDebtTotal = displayedDebts.reduce((s, d) => s + d.total, 0);
+  const paidDebtTotal = displayedRows.filter(r => r.paid).reduce((s, r) => s + r.amount, 0);
+  const remainingDebtTotal = displayedDebts.reduce((s, d) => s + d.remaining, 0);
+  const plannedDebtTotal = displayedRows.filter(r => !r.paid).reduce((s, r) => s + r.amount, 0);
+  const paidRowsCount = displayedRows.filter(r => r.paid).length;
+  const plannedRowsCount = displayedRows.filter(r => !r.paid).length;
   const paidPct = initialDebtTotal > 0 ? Math.round((paidDebtTotal / initialDebtTotal) * 100) : 0;
   const remainingPct = initialDebtTotal > 0 ? Math.round((remainingDebtTotal / initialDebtTotal) * 100) : 0;
-  const activeDebtsCount = db.debts.filter(d => d.remaining > 0).length;
+  const activeDebtsCount = displayedDebts.filter(d => d.remaining > 0).length;
 
   return (
     <>
-      <div className="section-title">
-        <h2>DEBs Manager</h2>
-        <div className="debt-manager-actions">
-          <button className="secondary" disabled={!db.aiUndo?.length} onClick={onUndo}>
-            Annulla ultima modifica
-          </button>
-          <label className="secondary debt-import">
-            Importa storico
-            <input
-              aria-label="Importa storico debiti"
-              type="file"
-              accept=".json"
-              hidden
-              onChange={async e => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) {
-                  try {
-                    setPreview(importDebtLedger(db, JSON.parse(await file.text())));
-                    setError('');
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'File non valido');
-                  }
-                }
-              }}
-            />
-          </label>
-          <button className="primary" onClick={onAdd}>
-            <Plus size={16} /> Aggiungi debito
-          </button>
-        </div>
-      </div>
-
       {error && <p className="ledger-error" role="alert">{error}</p>}
 
       {/* 4 KPIs in stile Overview (Gradients & Micro-metrics da Immagine 2) */}
@@ -210,7 +293,7 @@ export default function DebtManager({
             </span>
           </div>
           <strong className="debt-kpi-value">{money(initialDebtTotal)}</strong>
-          <small className="debt-kpi-sub">{db.debts.length} contratti · {activeDebtsCount} attivi</small>
+          <small className="debt-kpi-sub">{displayedDebts.length} contratti · {activeDebtsCount} attivi</small>
         </div>
 
         <div className="card debt-kpi debt-kpi-1">
@@ -278,12 +361,25 @@ export default function DebtManager({
       {/* Layout a RIGHE ORIZZONTALI (ottimizzato 16:9) */}
       <div className="card debt-horizontal-ledger">
         <div className="debt-ledger-filter-bar">
+          <div className="debt-status-tabs debt-category-tabs" role="group" aria-label="Filtra categoria debiti">
+            {([
+              ['all', 'Tutte', db.debts.length],
+              ['fixed', 'Fixed', db.debts.filter(d => d.category === 'fixed').length],
+              ['others', 'Others', db.debts.filter(d => (d.category || 'others') === 'others').length],
+            ] as const).map(([key, label, count]) => (
+              <button key={key} type="button" aria-pressed={debtCategoryFilter === key}
+                className={`debt-status-tab ${debtCategoryFilter === key ? 'active' : ''}`}
+                onClick={() => setDebtCategoryFilter(key)}>
+                <span>{label}</span><span className="debt-status-count">{count}</span>
+              </button>
+            ))}
+          </div>
           <div className="debt-status-tabs" role="group" aria-label="Filtra piani di debito">
             {(
               [
-                ['all', 'Tutti', db.debts.length],
-                ['active', 'In corso', db.debts.filter(d => d.remaining > 0).length],
-                ['completed', 'Completati', db.debts.filter(d => d.remaining <= 0).length],
+                ['all', 'Tutti', categoryDebts.length],
+                ['active', 'In corso', categoryDebts.filter(d => d.remaining > 0).length],
+                ['completed', 'Completati', categoryDebts.filter(d => d.remaining <= 0).length],
               ] as const
             ).map(([key, label, count]) => (
               <button
@@ -298,13 +394,40 @@ export default function DebtManager({
               </button>
             ))}
           </div>
-          <span className="debt-filter-summary">
-            {debtStatusFilter === 'all'
-              ? `${db.debts.length} piani totali`
-              : debtStatusFilter === 'active'
-              ? `${db.debts.filter(d => d.remaining > 0).length} piani in corso`
-              : `${db.debts.filter(d => d.remaining <= 0).length} piani completati`}
-          </span>
+          <div className="debt-ledger-filter-right">
+            <span className="debt-filter-summary">
+              {`${displayedDebts.length} piani ${debtStatusFilter === 'active' ? 'in corso' : debtStatusFilter === 'completed' ? 'completati' : 'totali'}`}
+            </span>
+            <div className="debt-manager-actions">
+              <button className="secondary" disabled={!db.aiUndo?.length} onClick={onUndo}>
+                Annulla ultima modifica
+              </button>
+              <label className="secondary debt-import">
+                Importa storico
+                <input
+                  aria-label="Importa storico debiti"
+                  type="file"
+                  accept=".json"
+                  hidden
+                  onChange={async e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) {
+                      try {
+                        setPreview(importDebtLedger(db, JSON.parse(await file.text())));
+                        setError('');
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'File non valido');
+                      }
+                    }
+                  }}
+                />
+              </label>
+              <button className="primary" onClick={onAdd}>
+                <Plus size={16} /> Aggiungi debito
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="debt-ledger-header-row">
@@ -318,13 +441,7 @@ export default function DebtManager({
 
         <div className="debt-ledger-rows">
           {(() => {
-            const filteredDebts = db.debts.filter(d =>
-              debtStatusFilter === 'active'
-                ? d.remaining > 0
-                : debtStatusFilter === 'completed'
-                ? d.remaining <= 0
-                : true
-            );
+            const filteredDebts = displayedDebts;
             if (!filteredDebts.length) {
               return (
                 <div className="debt-filter-empty">
@@ -332,7 +449,7 @@ export default function DebtManager({
                     ? 'Nessun debito in corso: tutti i piani risultano completati!'
                     : debtStatusFilter === 'completed'
                     ? 'Nessun piano completato al momento.'
-                    : 'Nessun debito registrato.'}
+                    : 'Nessun debito in questa categoria.'}
                 </div>
               );
             }
@@ -341,6 +458,9 @@ export default function DebtManager({
             const pending = rows
               .filter(r => r.debtId === d.id && !r.paid)
               .sort((a, b) => a.date.localeCompare(b.date));
+            const cardCharges = db.transactions
+              .filter(t => t.creditCardDebtId === d.id && !t.isGift)
+              .sort((a, b) => b.date.localeCompare(a.date));
             const totalPaid = d.total - d.remaining;
             const pct = Math.min(100, Math.max(0, Math.round((1 - d.remaining / d.total) * 100)));
             const isExpanded = expandedDebtId === d.id;
@@ -433,16 +553,18 @@ export default function DebtManager({
                         <span>
                           Rate da pagare: <strong>{pending.length} ({money(pending.reduce((s, p) => s + p.amount, 0))})</strong>
                         </span>
+                        {cardCharges.length > 0 && (
+                          <span>
+                            Spese carta: <strong>{cardCharges.length} ({money(cardCharges.reduce((s, c) => s + (c.type === 'Expense' ? c.amount : -c.amount), 0))})</strong>
+                          </span>
+                        )}
                       </div>
                       <div className="debt-accordion-actions">
                         <button
                           type="button"
                           className="secondary"
                           disabled={isClosed}
-                          onClick={() => {
-                            setError('');
-                            setForm({ debt: d, plan: true });
-                          }}
+                          onClick={() => openPlanModal(d)}
                         >
                           <Plus size={13} /> Pianifica rata
                         </button>
@@ -472,50 +594,101 @@ export default function DebtManager({
                     </div>
 
                     <div className="debt-accordion-items">
-                      {[...pending, ...paid]
+                      {[
+                        ...pending.map(p => ({ kind: 'pending' as const, id: p.id, date: p.date, description: p.description, amount: p.amount })),
+                        ...paid.map(p => ({ kind: 'paid' as const, id: p.id, date: p.date, description: p.description, amount: p.amount, account: p.transaction?.account || 'Conto da verificare' })),
+                        ...cardCharges.map(c => ({ kind: 'charge' as const, id: c.id, date: c.date, description: c.description || c.account, amount: c.amount, txType: c.type })),
+                      ]
                         .sort((a, b) => b.date.localeCompare(a.date))
                         .map(item => (
-                          <div className="debt-accordion-item" key={item.id}>
+                          <div className="debt-accordion-item" key={`${item.kind}-${item.id}`}>
                             <div className="item-left">
-                              <span className={`item-dot ${item.paid ? 'paid' : 'pending'}`} />
+                              <span className={`item-dot ${item.kind === 'paid' ? 'paid' : 'pending'}`} />
                               <span className="item-desc">{item.description}</span>
                               <small className="item-date">{fmt(item.date)}</small>
+                              {item.kind === 'paid' && <select
+                                className="item-account-select"
+                                aria-label={`Conto del pagamento ${item.description}`}
+                                value={item.account}
+                                onChange={e => run(() => onActions([{
+                                  operation: 'update', collection: 'transactions', id: item.id,
+                                  data: { account: e.target.value },
+                                }]))}
+                              >
+                                {!paymentAccounts.includes(item.account) && <option value={item.account}>{item.account} · scegli conto</option>}
+                                {paymentAccounts.map(account => <option key={account} value={account}>{account}</option>)}
+                              </select>}
                             </div>
                             <div className="item-right">
-                              <strong className="item-amount">{money(item.amount)}</strong>
-                              <span className={`item-status-pill ${item.paid ? 'paid' : 'pending'}`}>
-                                {item.paid ? 'Pagata' : 'Da pagare'}
+                              <strong className="item-amount">
+                                {item.kind === 'charge' ? (item.txType === 'Expense' ? '+' : '−') : ''}
+                                {money(item.amount)}
+                              </strong>
+                              <span className={`item-status-pill ${item.kind === 'paid' ? 'paid' : 'pending'}`}>
+                                {item.kind === 'paid'
+                                  ? 'Pagata'
+                                  : item.kind === 'charge'
+                                  ? item.txType === 'Expense'
+                                    ? 'Spesa carta'
+                                    : 'Rimborso carta'
+                                  : 'Da pagare'}
                               </span>
-                              {item.paid ? (
-                                <button
-                                  type="button"
-                                  className="item-action-link"
-                                  onClick={() =>
-                                    run(() =>
-                                      onActions([
-                                        { operation: 'delete', collection: 'transactions', id: item.id, data: {} },
-                                      ])
-                                    )
-                                  }
-                                >
-                                  Annulla
-                                </button>
+                              {item.kind === 'paid' || item.kind === 'charge' ? (
+                                <>
+                                  {onEditTransaction && (
+                                    <button
+                                      type="button"
+                                      className="item-action-link"
+                                      onClick={() => {
+                                        const tx = db.transactions.find(t => t.id === item.id);
+                                        if (tx) onEditTransaction(tx);
+                                      }}
+                                    >
+                                      Modifica
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="item-action-link"
+                                    onClick={() =>
+                                      run(() =>
+                                        onActions([
+                                          { operation: 'delete', collection: 'transactions', id: item.id, data: {} },
+                                        ])
+                                      )
+                                    }
+                                  >
+                                    {item.kind === 'charge' ? 'Elimina' : 'Annulla'}
+                                  </button>
+                                </>
                               ) : (
-                                <button
-                                  type="button"
-                                  className="item-action-link pay"
-                                  onClick={() => {
-                                    const scheduled = (db.scheduledPayments || []).find(p => p.id === item.id);
-                                    setForm({ debt: d, scheduled });
-                                  }}
-                                >
-                                  Segna pagato
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="item-action-link"
+                                    onClick={() => {
+                                      const scheduled = (db.scheduledPayments || []).find(p => p.id === item.id);
+                                      if (scheduled) setEditingScheduled({ debt: d, scheduled });
+                                    }}
+                                  >
+                                    Modifica
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="item-action-link pay"
+                                    onClick={() => {
+                                      const scheduled = (db.scheduledPayments || []).find(p => p.id === item.id);
+                                      setForm({ debt: d, scheduled });
+                                    }}
+                                  >
+                                    Segna pagato
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
                         ))}
-                      {!pending.length && !paid.length && (
+                      {!pending.length && !paid.length && !cardCharges.length && (
                         <p className="debt-accordion-empty">
                           Nessun pagamento o scadenza registrata per questo debito.
                         </p>
@@ -628,16 +801,29 @@ export default function DebtManager({
                       </td>
                       <td>
                         {r.paid ? (
-                          <button
-                            className="text-button"
-                            onClick={() =>
-                              run(() => {
-                                onActions([{ operation: 'delete', collection: 'transactions', id: r.id, data: {} }]);
-                              })
-                            }
-                          >
-                            Annulla pagamento
-                          </button>
+                          <>
+                            {onEditTransaction && (
+                              <button
+                                className="text-button"
+                                onClick={() => {
+                                  const tx = db.transactions.find(t => t.id === r.id);
+                                  if (tx) onEditTransaction(tx);
+                                }}
+                              >
+                                <Pencil size={13} /> Modifica
+                              </button>
+                            )}
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                run(() => {
+                                  onActions([{ operation: 'delete', collection: 'transactions', id: r.id, data: {} }]);
+                                })
+                              }
+                            >
+                              Annulla pagamento
+                            </button>
+                          </>
                         ) : (
                           <>
                             <button
@@ -652,6 +838,16 @@ export default function DebtManager({
                               }}
                             >
                               <Check size={13} /> Segna pagato
+                            </button>
+                            <button
+                              aria-label={`Modifica rata ${r.description}`}
+                              onClick={() => {
+                                const debt = db.debts.find(d => d.id === r.debtId);
+                                const scheduled = (db.scheduledPayments || []).find(p => p.id === r.id);
+                                if (debt && scheduled) setEditingScheduled({ debt, scheduled });
+                              }}
+                            >
+                              <Pencil size={13} />
                             </button>
                             <button
                               aria-label={`Elimina rata ${r.description}`}
@@ -682,17 +878,72 @@ export default function DebtManager({
         )}
       </div>
 
+      {editingScheduled && (
+        <NativeModalDialog
+          className="modal-backdrop forma-native-dialog"
+          ariaLabel="Modifica rata pianificata"
+          onClose={() => setEditingScheduled(null)}
+        >
+          <section className="modal card">
+            <div className="between">
+              <h2>Modifica rata</h2>
+              <button type="button" onClick={() => setEditingScheduled(null)} aria-label="Chiudi modifica rata">
+                ×
+              </button>
+            </div>
+            <p>
+              {editingScheduled.debt.title} · Residuo {money(editingScheduled.debt.remaining)}
+            </p>
+            <form key={editingScheduled.scheduled.id} onSubmit={saveEditedScheduled}>
+              <label>
+                Descrizione
+                <input
+                  name="description"
+                  type="text"
+                  maxLength={200}
+                  required
+                  defaultValue={editingScheduled.scheduled.description}
+                />
+              </label>
+              <label>
+                Importo (£)
+                <input
+                  name="amount"
+                  type="number"
+                  min="0.01"
+                  max={editingScheduled.debt.remaining}
+                  step="0.01"
+                  required
+                  defaultValue={editingScheduled.scheduled.amount}
+                />
+              </label>
+              <label>
+                Scadenza
+                <input
+                  name="date"
+                  type="date"
+                  required
+                  defaultValue={editingScheduled.scheduled.date}
+                />
+              </label>
+              <button className="primary submit" type="submit">
+                <Check size={15} /> Salva modifiche
+              </button>
+            </form>
+          </section>
+        </NativeModalDialog>
+      )}
+
       {form && (
-        <div className="modal-backdrop" onClick={() => setForm(null)}>
-          <section
-            className="modal card"
-            role="dialog"
-            aria-label={form.plan ? 'Pianifica rata' : 'Registra pagamento'}
-            onClick={e => e.stopPropagation()}
-          >
+        <NativeModalDialog
+          className="modal-backdrop forma-native-dialog"
+          ariaLabel={form.plan ? 'Pianifica rata' : 'Registra pagamento'}
+          onClose={() => setForm(null)}
+        >
+          <section className="modal card">
             <div className="between">
               <h2>{form.plan ? 'Pianifica rata' : 'Registra pagamento'}</h2>
-              <button onClick={() => setForm(null)} aria-label="Chiudi pagamento">
+              <button type="button" onClick={() => setForm(null)} aria-label="Chiudi pagamento">
                 ×
               </button>
             </div>
@@ -727,65 +978,216 @@ export default function DebtManager({
                   </select>
                 </label>
               )}
+              {!form.plan && <label>
+                Pagata da · conto o carta
+                <select name="account" required defaultValue="" aria-label="Conto usato per il pagamento">
+                  <option value="" disabled>Seleziona conto o carta</option>
+                  {paymentAccounts.map(account => <option key={account} value={account}>{account}</option>)}
+                </select>
+              </label>}
               <label>
                 Importo (£)
-                <input
-                  key={form.scheduled?.id || form.scheduleId || 'manual'}
-                  name="amount"
-                  type="number"
-                  min="0.01"
-                  max={form.debt.remaining}
-                  step="0.01"
-                  required
-                  readOnly={
-                    !!form.scheduled || (!!form.scheduleId && form.scheduleId !== 'none')
-                  }
-                  defaultValue={
-                    form.scheduled?.amount ||
-                    (db.scheduledPayments || []).find(p => p.id === form.scheduleId)?.amount ||
-                    Math.min(form.debt.installment, form.debt.remaining) ||
-                    undefined
-                  }
-                />
+                {form.plan ? (
+                  <input
+                    name="amount"
+                    type="number"
+                    min="0.01"
+                    max={form.debt.remaining}
+                    step="0.01"
+                    required
+                    value={planAmount}
+                    onChange={e => setPlanAmount(e.target.value)}
+                  />
+                ) : (
+                  <input
+                    key={form.scheduled?.id || form.scheduleId || 'manual'}
+                    name="amount"
+                    type="number"
+                    min="0.01"
+                    max={form.debt.remaining}
+                    step="0.01"
+                    required
+                    readOnly={
+                      !!form.scheduled || (!!form.scheduleId && form.scheduleId !== 'none')
+                    }
+                    defaultValue={
+                      form.scheduled?.amount ||
+                      (db.scheduledPayments || []).find(p => p.id === form.scheduleId)?.amount ||
+                      Math.min(form.debt.installment, form.debt.remaining) ||
+                      undefined
+                    }
+                  />
+                )}
               </label>
               <label>
-                {form.plan ? 'Scadenza' : 'Data pagamento'}
-                <input
-                  aria-label={form.plan ? 'Scadenza rata' : 'Data pagamento'}
-                  name="date"
-                  type="date"
-                  required
-                  defaultValue={
-                    form.plan
-                      ? `${year}-${String(month + 1).padStart(2, '0')}-15`
-                      : today
-                  }
-                />
+                {form.plan ? (planRecurring ? 'Prima scadenza (data iniziale)' : 'Scadenza') : 'Data pagamento'}
+                {form.plan ? (
+                  <input
+                    aria-label="Scadenza rata"
+                    name="date"
+                    type="date"
+                    required
+                    value={planDate}
+                    onChange={e => {
+                      const nextStart = e.target.value;
+                      setPlanDate(nextStart);
+                      if (nextStart && (!planEndDate || planEndDate < nextStart)) {
+                        setPlanEndDate(
+                          computeSmartEndDate(nextStart, Number(planAmount), form.debt.remaining, planFrequency)
+                        );
+                      }
+                    }}
+                  />
+                ) : (
+                  <input
+                    aria-label="Data pagamento"
+                    name="date"
+                    type="date"
+                    required
+                    defaultValue={today}
+                  />
+                )}
               </label>
               {form.plan && (
-                <label>
-                  Descrizione
-                  <input
-                    name="description"
-                    required
-                    defaultValue="Rata mensile"
-                    maxLength={200}
-                  />
-                </label>
+                <>
+                  <label>
+                    Descrizione
+                    <input
+                      name="description"
+                      required
+                      value={planDesc}
+                      onChange={e => setPlanDesc(e.target.value)}
+                      maxLength={200}
+                    />
+                  </label>
+
+                  <div className="debt-recurrence-box">
+                    <button
+                      type="button"
+                      className={`debt-recurrence-toggle ${planRecurring ? 'active' : ''}`}
+                      aria-pressed={planRecurring}
+                      onClick={() => {
+                        const next = !planRecurring;
+                        setPlanRecurring(next);
+                        if (next && (!planEndDate || planEndDate < planDate)) {
+                          setPlanEndDate(
+                            computeSmartEndDate(planDate, Number(planAmount), form.debt.remaining, planFrequency)
+                          );
+                        }
+                      }}
+                    >
+                      <Repeat size={14} />
+                      <span>Rata ricorrente</span>
+                      <em className="debt-recurrence-state">{planRecurring ? 'Attiva' : 'Singola'}</em>
+                    </button>
+
+                    {planRecurring && (
+                      <div className="debt-recurrence-fields">
+                        <div className="debt-recurrence-grid">
+                          <label>
+                            Frequenza
+                            <select
+                              aria-label="Frequenza ricorrenza"
+                              value={planFrequency}
+                              onChange={e => {
+                                const nextFreq = e.target.value as RecurrenceFrequency;
+                                setPlanFrequency(nextFreq);
+                                setPlanEndDate(
+                                  computeSmartEndDate(planDate, Number(planAmount), form.debt.remaining, nextFreq)
+                                );
+                              }}
+                            >
+                              <option value="monthly">Mensile</option>
+                              <option value="biweekly">Ogni 2 settimane</option>
+                              <option value="weekly">Settimanale</option>
+                              <option value="quarterly">Trimestrale</option>
+                            </select>
+                          </label>
+
+                          <label>
+                            Applicabile fino al
+                            <input
+                              aria-label="Data fine ricorrenza"
+                              name="endDate"
+                              type="date"
+                              min={planDate}
+                              required
+                              value={planEndDate}
+                              onChange={e => setPlanEndDate(e.target.value)}
+                            />
+                          </label>
+                        </div>
+
+                        <label className="debt-recurrence-check">
+                          <input
+                            type="checkbox"
+                            checked={planCapRemaining}
+                            onChange={e => setPlanCapRemaining(e.target.checked)}
+                          />
+                          <span>Ferma al residuo ({money(form.debt.remaining)}) adattando l’ultima rata</span>
+                        </label>
+
+                        {recurringPreview && (
+                          <div
+                            className={`debt-recurrence-preview ${recurringPreview.ok ? 'ok' : 'err'}`}
+                            role="status"
+                          >
+                            {recurringPreview.ok ? (
+                              <>
+                                <strong>
+                                  {recurringPreview.items.length}{' '}
+                                  {recurringPreview.items.length === 1 ? 'rata' : 'rate'}
+                                </strong>
+                                <span>
+                                  {' '}
+                                  · dal {fmt(recurringPreview.items[0].date)} al{' '}
+                                  {fmt(recurringPreview.items[recurringPreview.items.length - 1].date)} · Totale{' '}
+                                  <b>{money(recurringPreview.total)}</b>
+                                  {recurringPreview.items.length > 1 &&
+                                    recurringPreview.items[recurringPreview.items.length - 1].amount !==
+                                      recurringPreview.items[0].amount && (
+                                      <>
+                                        {' '}
+                                        (ultima rata{' '}
+                                        {money(recurringPreview.items[recurringPreview.items.length - 1].amount)})
+                                      </>
+                                    )}
+                                </span>
+                              </>
+                            ) : (
+                              <span>{recurringPreview.message}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
               {error && <p role="alert">{error}</p>}
               <button className="primary submit">
                 <CalendarDays size={16} />
-                {form.plan ? 'Salva scadenza' : 'Registra pagamento'}
+                {form.plan
+                  ? planRecurring && recurringPreview?.ok
+                    ? `Salva ${recurringPreview.items.length} ${
+                        recurringPreview.items.length === 1 ? 'scadenza' : 'scadenze'
+                      }`
+                    : 'Salva scadenza'
+                  : 'Registra pagamento'}
               </button>
             </form>
           </section>
-        </div>
+        </NativeModalDialog>
       )}
 
       {preview && (
-        <div className="modal-backdrop">
-          <section className="modal card" role="dialog" aria-label="Importa storico debiti">
+        <NativeModalDialog
+          className="modal-backdrop forma-native-dialog"
+          ariaLabel="Importa storico debiti"
+          lightDismiss={false}
+          onClose={() => setPreview(null)}
+        >
+          <section className="modal card">
             <h2>Importa storico debiti</h2>
             <p>
               {preview.imported} registrazioni nuove · {preview.skipped} già presenti. I movimenti esistenti vengono conservati. Totali e residui saranno riconciliati con il foglio, includendo gli eventuali pagamenti aggiuntivi di Forma.
@@ -811,7 +1213,7 @@ export default function DebtManager({
               Annulla
             </button>
           </section>
-        </div>
+        </NativeModalDialog>
       )}
     </>
   );
